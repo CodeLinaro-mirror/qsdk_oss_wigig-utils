@@ -23,6 +23,36 @@ static char *ifc = "wlan0";
 static int no_nl;
 static int help;
 
+/*
+ * Copy string src to buffer dst of size dsize.  At most dsize-1
+ * chars will be copied.  Always NUL terminates (unless dsize == 0).
+ * Returns strlen(src); if retval >= dsize, truncation occurred.
+ */
+static size_t
+strlcpy(char * dst, const char * src, size_t dsize)
+{
+	const char *osrc = src;
+	size_t nleft = dsize;
+
+	/* Copy as many bytes as will fit. */
+	if (nleft != 0) {
+		while (--nleft != 0) {
+			if ((*dst++ = *src++) == '\0')
+				break;
+		}
+	}
+
+	/* Not enough room in dst, add NUL and traverse rest of src. */
+	if (nleft == 0) {
+		if (dsize != 0)
+			*dst = '\0';		/* NUL-terminate dst */
+		while (*src++)
+			;
+	}
+
+	return(src - osrc - 1);	/* count does not include NUL */
+}
+
 /**
  * wil_io - perform one 32-bit I/O operation
  * @ifname - interface name, for example "wlan0"
@@ -75,9 +105,9 @@ int main(int argc, char *argv[])
 	char *endptr;
 	static struct option long_options[] = {
 		{"address", required_argument, NULL, 'a'},
-		{"linker", no_argument, &addr_mode, wil_mmio_addr_linker},
-		{"ahb", no_argument, &addr_mode, wil_mmio_addr_ahb},
-		{"bar", no_argument, &addr_mode, wil_mmio_addr_bar},
+		{"linker", no_argument, &addr_mode, WIL_MMIO_ADDR_LINKER},
+		{"ahb", no_argument, &addr_mode, WIL_MMIO_ADDR_AHB},
+		{"bar", no_argument, &addr_mode, WIL_MMIO_ADDR_BAR},
 		{"read", no_argument, &mod_wr, 0},
 		{"write", required_argument, NULL, 'w'},
 		{"ifc", required_argument, NULL, 'i'},

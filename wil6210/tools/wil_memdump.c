@@ -13,6 +13,36 @@
 
 #include "../uapi/linux/wil6210_uapi.h"
 
+/*
+ * Copy string src to buffer dst of size dsize.  At most dsize-1
+ * chars will be copied.  Always NUL terminates (unless dsize == 0).
+ * Returns strlen(src); if retval >= dsize, truncation occurred.
+ */
+static size_t
+strlcpy(char * dst, const char * src, size_t dsize)
+{
+	const char *osrc = src;
+	size_t nleft = dsize;
+
+	/* Copy as many bytes as will fit. */
+	if (nleft != 0) {
+		while (--nleft != 0) {
+			if ((*dst++ = *src++) == '\0')
+				break;
+		}
+	}
+
+	/* Not enough room in dst, add NUL and traverse rest of src. */
+	if (nleft == 0) {
+		if (dsize != 0)
+			*dst = '\0';		/* NUL-terminate dst */
+		while (*src++)
+			;
+	}
+
+	return(src - osrc - 1);	/* count does not include NUL */
+}
+
 int wil_ioblock(char *ifc, uint32_t addr, uint32_t size, uint32_t op,
 		void *buf);
 
@@ -33,7 +63,7 @@ int wil_ioblock(char *ifname, uint32_t addr, uint32_t size, uint32_t op,
 		.op = op,
 		.addr = addr,
 		.size = size,
-		.block = buf,
+		.block = (uint64_t)buf,
 	};
 	struct ifreq ifr = {
 		.ifr_data = &io,
