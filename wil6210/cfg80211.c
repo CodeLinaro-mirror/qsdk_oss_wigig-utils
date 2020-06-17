@@ -156,6 +156,8 @@ enum wil_nl_60g_cmd_type {
 	NL_60G_CMD_STATISTICS,
 	NL_60G_CMD_REGISTER,
 	NL_60G_CMD_FW_RMI,
+	NL_60G_CMD_MEMIO,
+	NL_60G_CMD_MEMIO_BLOCK,
 };
 
 enum wil_nl_60g_evt_type {
@@ -197,11 +199,28 @@ struct wil_nl_60g_send_receive_wmi {
 	u8 buf[0];
 } __packed;
 
+struct wil_nl_60g_memio {
+	u32 op; /* enum wil_memio_op */
+	u32 addr; /* should be 32 bit aligned */
+	u32 val; /* value to write/fill with value read */
+} __packed;
+
+struct wil_nl_60g_memio_block {
+	u32 op; /* enum wil_memio_op */
+	u32 addr; /* should be 32 bit aligned */
+	u32 size; /* must be multiply of 4 */
+	u8 buf[];
+} __packed;
+
 enum wil_nl_60g_driver_capa {
 	NL_60G_DRIVER_CAPA_WMI_OVER_NL, /* NL command for WMI */
 	NL_60G_DRIVER_CAPA_FW_STATE, /* notifications of FW state changes */
 	/* ioctl to write to the device address space */
 	NL_60G_DRIVER_CAPA_IOCTL_WRITE,
+	/* memio using NL, read dword/block */
+	NL_60G_DRIVER_CAPA_MEMIO,
+	/* memio using NL, write dword/block support */
+	NL_60G_DRIVER_CAPA_MEMIO_WRITE,
 };
 
 struct wil_nl_60g_driver_capabilities_reply {
@@ -210,6 +229,11 @@ struct wil_nl_60g_driver_capabilities_reply {
 
 enum qca_wlan_vendor_driver_capa {
 	QCA_WLAN_VENDOR_ATTR_DRIVER_CAPA,
+};
+
+enum qca_wlan_vendor_nl60g_memio {
+	QCA_WLAN_VENDOR_ATTR_MEMIO,
+	QCA_WLAN_VENDOR_ATTR_MEMIO_BLOCK,
 };
 
 struct wil_nl_60g_event {
