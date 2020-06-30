@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 /*
  * Copyright (c) 2012-2017 Qualcomm Atheros, Inc.
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/etherdevice.h>
@@ -155,6 +155,7 @@ enum wil_nl_60g_cmd_type {
 	NL_60G_CMD_GENERIC,
 	NL_60G_CMD_STATISTICS,
 	NL_60G_CMD_REGISTER,
+	NL_60G_CMD_FW_RMI,
 };
 
 enum wil_nl_60g_evt_type {
@@ -164,6 +165,7 @@ enum wil_nl_60g_evt_type {
 	NL_60G_EVT_DRIVER_SHUTOWN,
 	NL_60G_EVT_DRIVER_DEBUG_EVENT,
 	NL_60G_EVT_DRIVER_GENERIC,
+	NL_60G_EVT_FW_RMI,
 };
 
 enum wil_nl_60g_generic_evt {
