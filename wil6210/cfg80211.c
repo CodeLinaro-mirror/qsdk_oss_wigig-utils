@@ -158,6 +158,7 @@ enum wil_nl_60g_cmd_type {
 	NL_60G_CMD_FW_RMI,
 	NL_60G_CMD_MEMIO,
 	NL_60G_CMD_MEMIO_BLOCK,
+	NL_60G_CMD_PMC,
 };
 
 enum wil_nl_60g_evt_type {
@@ -182,6 +183,13 @@ struct wil_nl_60g_fw_state_event {
 	struct wil_nl_60g_generic_event hdr;
 	u32 fw_state; /* wil_fw_state */
 } __packed;
+
+enum wil_nl_60g_pmc_cmd {
+	NL_60G_PMC_ALLOC,
+	NL_60G_PMC_FREE,
+	NL_60G_PMC_GET_DATA,
+	NL_60G_PMC_GET_DESC_DATA,
+};
 
 enum wil_nl_60g_generic_cmd {
 	NL_60G_DBG_FORCE_WMI_SEND,
@@ -241,6 +249,10 @@ enum wil_nl_60g_driver_capa {
 	NL_60G_DRIVER_CAPA_MEMIO_WRITE,
 	/* provides the GET_STA_INFO generic command */
 	NL_60G_DRIVER_CAPA_GET_STA_INFO,
+	/* Legacy PMC control is supported over netlink */
+	NL_60G_DRIVER_CAPA_PMC_LEGACY_OVER_NL,
+	/* FW/uCode Logs through continuous PMC mechanism */
+	NL_60G_DRIVER_CAPA_PMC_CONTINUOUS,
 };
 
 struct wil_nl_60g_driver_capabilities_reply {
@@ -260,6 +272,30 @@ enum qca_wlan_vendor_nl60g_memio {
 	QCA_WLAN_VENDOR_ATTR_MEMIO_BLOCK,
 };
 
+/* NL_60G_PMC_GET_DATA and NL_60G_PMC_GET_DESC_DATA reply */
+enum qca_wlan_vendor_pmc_get_data {
+	/* total amount of bytes currently available for reading.
+	 * will be returned when GET_DATA/GET_DESC_DATA is called
+	 * with num_bytes == 0
+	 */
+	QCA_WLAN_VENDOR_ATTR_PMC_DATA_LENGTH,
+	/* payload data */
+	QCA_WLAN_VENDOR_ATTR_PMC_DATA,
+	/* flag: will be set if more data is waiting in the PMC ring.
+	 * user should issue more calls to GET_DATA or GET_DESC_DATA to receive
+	 * the additional data
+	 */
+	QCA_WLAN_VENDOR_ATTR_PMC_MORE_DATA,
+	/* This attribute stores the minimum amount of data that can be
+	 * received in a single call to GET_DATA/GET_DESC_DATA.
+	 * When this attribute is set, no data is returned (PMC_DATA will not
+	 * be set) and the GET_DATA/GET_DESC_DATA call will fail with
+	 * -NLE_FAILURE. The user is expected to retry the call with a bigger
+	 * buffer.
+	 */
+	QCA_WLAN_VENDOR_ATTR_PMC_MIN_DATA_LENGTH,
+};
+
 struct wil_nl_60g_event {
 	u32 evt_type; /* wil_nl_60g_evt_type */
 	u32 buf_len;
@@ -267,18 +303,32 @@ struct wil_nl_60g_event {
 	u8 buf[0];
 } __packed;
 
-struct wil_nl_60g_generic { /* NL_60G_CMD_GENERIC */
-	u32 cmd_id; /* wil_nl_60g_generic_cmd */
+/* for commands with sub-commands such as GENERIC and PMC */
+struct wil_nl_60g_subcmd_hdr {
+	u32 cmd_id;
 } __packed;
 
 struct wil_nl_60g_generic_force_wmi {
-	struct wil_nl_60g_generic hdr;
+	struct wil_nl_60g_subcmd_hdr hdr;
 	u32 enable;
 } __packed;
 
 struct wil_nl_60g_generic_radar_alloc_buffer {
-	struct wil_nl_60g_generic hdr;
+	struct wil_nl_60g_subcmd_hdr hdr;
 } __packed;
+
+struct wil_nl_60g_pmc_alloc {
+	struct wil_nl_60g_subcmd_hdr hdr; /* contains command id */
+	u32 num_desc; /* number of descriptors in the PMC ring */
+	u32 payload_size;
+};
+
+/* used for NL_60G_PMC_GET_DATA and NL_60G_PMC_GET_DESC_DATA */
+struct wil_nl_60g_pmc_get_data {
+	struct wil_nl_60g_subcmd_hdr hdr; /* contains command id */
+	/* number of bytes to read. 0 to get available bytes to read */
+	u32 num_bytes;
+};
 
 static int wil_num_supported_channels(struct wil6210_priv *wil)
 {
@@ -3914,7 +3964,7 @@ static int wil_nl_60g_handle_cmd(struct wiphy *wiphy, struct wireless_dev *wdev,
 	struct wil6210_priv *wil = wdev_to_wil(wdev);
 	struct nlattr *tb[QCA_ATTR_WIL_MAX + 1];
 	struct wil_nl_60g_send_receive_wmi *cmd;
-	struct wil_nl_60g_generic generic_hdr;
+	struct wil_nl_60g_subcmd_hdr generic_hdr;
 	int rc, len;
 	u32 wil_nl_60g_cmd_type, publish;
 
@@ -3958,13 +4008,13 @@ static int wil_nl_60g_handle_cmd(struct wiphy *wiphy, struct wireless_dev *wdev,
 		}
 
 		len = nla_len(tb[WIL_ATTR_60G_BUF]);
-		if (len < sizeof(struct wil_nl_60g_generic)) {
+		if (len < sizeof(struct wil_nl_60g_subcmd_hdr)) {
 			wil_err(wil, "cmd buffer too short %d\n", len);
 			return -EINVAL;
 		}
 
 		memcpy(&generic_hdr, nla_data(tb[WIL_ATTR_60G_BUF]),
-		       sizeof(struct wil_nl_60g_generic));
+		       sizeof(struct wil_nl_60g_subcmd_hdr));
 
 		switch (generic_hdr.cmd_id) {
 		case NL_60G_DBG_FORCE_WMI_SEND:
