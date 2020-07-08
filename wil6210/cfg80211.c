@@ -183,12 +183,14 @@ struct wil_nl_60g_fw_state_event {
 	u32 fw_state; /* wil_fw_state */
 } __packed;
 
-enum wil_nl_60g_debug_cmd {
+enum wil_nl_60g_generic_cmd {
 	NL_60G_DBG_FORCE_WMI_SEND,
 	NL_60G_GEN_RADAR_ALLOC_BUFFER,
 	NL_60G_GEN_FW_RESET,
 	NL_60G_GEN_GET_DRIVER_CAPA,
 	NL_60G_GEN_GET_FW_STATE,
+	NL_60G_GEN_AUTO_RADAR_RX_CONFIG, /* automotive radar */
+	NL_60G_GEN_GET_STA_INFO,
 };
 
 struct wil_nl_60g_send_receive_wmi {
@@ -198,6 +200,22 @@ struct wil_nl_60g_send_receive_wmi {
 	u16 buf_len;
 	u8 buf[0];
 } __packed;
+
+/* a single station entry for NL_60G_GET_STA_INFO,
+ * the index in the array is the CID
+ */
+struct wil_nl_60g_sta_info_entry {
+	u8 mac_addr[ETH_ALEN];
+	u16 aid;
+	u8 status; /* enum wil_sta_status */
+	u8 mid;
+	u8 reserved[2]; /* align to 32 bit structure size */
+} __packed;
+
+struct wil_nl_60g_sta_info {
+	u32 num_cids;
+	struct wil_nl_60g_sta_info_entry stations[];
+};
 
 struct wil_nl_60g_memio {
 	u32 op; /* enum wil_memio_op */
@@ -221,6 +239,8 @@ enum wil_nl_60g_driver_capa {
 	NL_60G_DRIVER_CAPA_MEMIO,
 	/* memio using NL, write dword/block support */
 	NL_60G_DRIVER_CAPA_MEMIO_WRITE,
+	/* provides the GET_STA_INFO generic command */
+	NL_60G_DRIVER_CAPA_GET_STA_INFO,
 };
 
 struct wil_nl_60g_driver_capabilities_reply {
@@ -229,6 +249,10 @@ struct wil_nl_60g_driver_capabilities_reply {
 
 enum qca_wlan_vendor_driver_capa {
 	QCA_WLAN_VENDOR_ATTR_DRIVER_CAPA,
+};
+
+enum qca_wlan_vendor_nl60g_sta_info {
+	QCA_WLAN_VENDOR_ATTR_STA_INFO,
 };
 
 enum qca_wlan_vendor_nl60g_memio {
