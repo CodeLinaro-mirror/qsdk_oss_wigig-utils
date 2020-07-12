@@ -14,6 +14,7 @@
 #include "fw.h"
 #include "ipa.h"
 #include "radar.h"
+#include "pmc.h"
 
 #define WIL_MAX_ROC_DURATION_MS 5000
 #define WIL_BRD_SUFFIX_CN "CN"
@@ -279,6 +280,9 @@ enum qca_wlan_vendor_nl60g_memio {
 	QCA_WLAN_VENDOR_ATTR_MEMIO,
 	QCA_WLAN_VENDOR_ATTR_MEMIO_BLOCK,
 };
+
+/* max amount of data we can return in single PMC message */
+#define NL_60G_MAX_PMC_PAYLOAD  32720
 
 /* NL_60G_PMC_GET_DATA and NL_60G_PMC_GET_DESC_DATA reply */
 enum qca_wlan_vendor_pmc_get_data {
@@ -3966,6 +3970,128 @@ void wil_nl_60g_fw_state_change(struct wil6210_priv *wil,
 	wil_nl_60g_fw_state_evt(wil);
 }
 
+/*
+ * handle PMC GET_DATA command
+ */
+static int
+wil_nl_60g_pmc_handle_data_command(struct wil6210_priv *wil,
+				   struct wil_nl_60g_subcmd_hdr *hdr,
+				   int len)
+{
+	struct sk_buff *skb;
+	u8 extra_data = 0, *data_buffer = NULL;
+	u32 buffer_length, bytes = 0;
+	int rc = 0;
+	struct wil_nl_60g_pmc_get_data *pmc_get_data_cmd;
+
+	if (len < sizeof(struct wil_nl_60g_pmc_get_data))
+		return -EINVAL;
+
+	pmc_get_data_cmd = (struct wil_nl_60g_pmc_get_data *)hdr;
+
+	wil_dbg_misc(wil,
+		     "NL_60G_PMC_GET_DATA. request get data buffer size=%d\n",
+		     pmc_get_data_cmd->num_bytes);
+
+	skb = cfg80211_vendor_cmd_alloc_reply_skb(wil_to_wiphy(wil),
+						  NL_60G_MAX_PMC_PAYLOAD);
+	if (!skb)
+		return -ENOMEM;
+
+	if (pmc_get_data_cmd->num_bytes > 0 &&
+	    pmc_get_data_cmd->num_bytes < wil->pmc.descriptor_size) {
+		rc = nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_PMC_MIN_DATA_LENGTH,
+				 wil->pmc.descriptor_size);
+		if (rc) {
+			wil_err(wil,
+				"failed to fill QCA_WLAN_VENDOR_ATTR_PMC_MIN_DATA_LENGTH\n");
+			goto out_free;
+		}
+		rc = -EINVAL;
+		goto out_send;
+	}
+
+	if (pmc_get_data_cmd->num_bytes == 0) {
+		rc = wil_pmc_ext_get_data(wil, NULL, 0, &bytes, &extra_data);
+		if (rc)
+			goto out_free;
+
+		rc = nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_PMC_DATA_LENGTH,
+				 bytes);
+		if (rc) {
+			wil_err(wil,
+				"failed to fill QCA_WLAN_VENDOR_ATTR_PMC_DATA_LENGTH\n");
+			goto out_free;
+		}
+		goto out_send;
+	}
+
+	buffer_length = min_t(uint32_t, NL_60G_MAX_PMC_PAYLOAD,
+			      pmc_get_data_cmd->num_bytes);
+	data_buffer = kzalloc(buffer_length, GFP_KERNEL);
+	if (!data_buffer) {
+		kfree_skb(skb);
+		return -ENOMEM;
+	}
+
+	rc = wil_pmc_ext_get_data(wil, data_buffer, buffer_length, &bytes,
+				  &extra_data);
+	if (rc)
+		goto out_free;
+
+	rc = nla_put(skb, QCA_WLAN_VENDOR_ATTR_PMC_DATA, bytes, data_buffer);
+	if (rc) {
+		wil_err(wil, "failed to fill QCA_WLAN_VENDOR_ATTR_PMC_DATA\n");
+		goto out_free;
+	}
+
+	if (extra_data) {
+		rc = nla_put_flag(skb, QCA_WLAN_VENDOR_ATTR_PMC_MORE_DATA);
+		if (rc) {
+			wil_err(wil,
+				"Failed to return driver PMC more data field\n");
+			goto out_free;
+		}
+	}
+
+out_send:
+	wil_dbg_misc(wil,
+		     "NL_60G_PMC_GET_DATA succeeded. bytes written=%d extra_data=%d\n",
+		     bytes, extra_data);
+
+	cfg80211_vendor_cmd_reply(skb);
+	kfree(data_buffer);
+	return rc;
+
+out_free:
+	kfree_skb(skb);
+	kfree(data_buffer);
+	return rc;
+}
+
+static int wil_nl_60g_pmc_handle(struct wil6210_priv *wil,
+				 struct wil_nl_60g_subcmd_hdr *hdr,
+				 int len)
+{
+	int rc;
+
+	switch (hdr->cmd_id) {
+	case NL_60G_PMC_GET_DATA:
+		rc = wil_nl_60g_pmc_handle_data_command(wil, hdr, len);
+		break;
+	case NL_60G_PMC_GET_DESC_DATA:
+	case NL_60G_PMC_ALLOC:
+	case NL_60G_PMC_FREE:
+		return -EOPNOTSUPP;
+	default:
+		rc = -EINVAL;
+		wil_err(wil, "invalid pmc_cmd id %d", hdr->cmd_id);
+		break;
+	}
+
+	return rc;
+}
+
 static int wil_nl_60g_handle_cmd(struct wiphy *wiphy, struct wireless_dev *wdev,
 				 const void *data, int data_len)
 {
@@ -4107,6 +4233,11 @@ static int wil_nl_60g_handle_cmd(struct wiphy *wiphy, struct wireless_dev *wdev,
 			       BIT(NL_60G_DRIVER_CAPA_IOCTL_WRITE) |
 #endif
 			       BIT(NL_60G_DRIVER_CAPA_WMI_OVER_NL);
+
+			if (test_bit(WMI_FW_CAPABILITY_PMC_LOG,
+				     wil->fw_capabilities))
+				capa |= BIT(NL_60G_DRIVER_CAPA_PMC_CONTINUOUS);
+
 			rc = nla_put_u32(skb,
 					 QCA_WLAN_VENDOR_ATTR_DRIVER_CAPA,
 					 capa);
@@ -4153,6 +4284,22 @@ static int wil_nl_60g_handle_cmd(struct wiphy *wiphy, struct wireless_dev *wdev,
 				      cmd->buf, cmd->buf_len);
 
 		kfree(cmd);
+		break;
+	case NL_60G_CMD_PMC:
+		if (!tb[WIL_ATTR_60G_BUF]) {
+			wil_err(wil, "Invalid nl_60g_cmd spec\n");
+			return -EINVAL;
+		}
+
+		len = nla_len(tb[WIL_ATTR_60G_BUF]);
+		if (len < sizeof(struct wil_nl_60g_subcmd_hdr)) {
+			wil_err(wil, "cmd buffer too short %d\n", len);
+			return -EINVAL;
+		}
+
+		rc =  wil_nl_60g_pmc_handle(wil,
+					    nla_data(tb[WIL_ATTR_60G_BUF]),
+					    len);
 		break;
 	default:
 		rc = -EINVAL;

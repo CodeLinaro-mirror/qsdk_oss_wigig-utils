@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: ISC */
 /*
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2012-2017 Qualcomm Atheros, Inc.
  * Copyright (c) 2006-2012 Wilocity
  */
@@ -98,9 +98,11 @@ enum wmi_fw_capability {
 	WMI_FW_CAPABILITY_TX_REQ_EXT			= 25,
 	WMI_FW_CAPABILITY_CHANNEL_4			= 26,
 	WMI_FW_CAPABILITY_IPA				= 27,
+	WMI_FW_CAPABILITY_STOP_PMC			= 29,
 	WMI_FW_CAPABILITY_TEMPERATURE_ALL_RF		= 30,
 	WMI_FW_CAPABILITY_SPLIT_REKEY			= 31,
 	WMI_FW_CAPABILITY_AP_POWER_MANAGEMENT		= 32,
+	WMI_FW_CAPABILITY_PMC_LOG			= 35,
 	WMI_FW_CAPABILITY_MAX,
 };
 
@@ -295,6 +297,8 @@ enum wmi_command_id {
 	WMI_SET_VRING_PRIORITY_CMDID			= 0xA11,
 	WMI_RBUFCAP_CFG_CMDID				= 0xA12,
 	WMI_TEMP_SENSE_ALL_CMDID			= 0xA13,
+	WMI_PMC_EXT_CMDID				= 0xA23,
+	WMI_PMC_EXT_GET_STATUS_CMDID			= 0xA24,
 	WMI_SET_MAC_ADDRESS_CMDID			= 0xF003,
 	WMI_ABORT_SCAN_CMDID				= 0xF007,
 	WMI_SET_PROMISCUOUS_MODE_CMDID			= 0xF041,
@@ -1482,6 +1486,63 @@ struct wmi_pmc_cmd {
 	__le64 mem_base;
 } __packed;
 
+/* relevant only when op is WMI_PMC_EXT_OP_START_HOST_MODE */
+struct wmi_pmc_host_memory_info {
+	__le64 ring_base_addr;
+	/* How many DMA RX-descriptors are contained in the ring */
+	__le16 ring_size;
+	/* The size of payload which is reserved per descriptor */
+	__le16 payload_size_bytes;
+	__le32 reserved;
+} __packed;
+
+enum wmi_pmc_ext_op {
+	/* PMC payload is copied onto a predefined memory location in the
+	 * peripheral FW section.
+	 */
+	WMI_PMC_EXT_OP_START_FW_MODE	= 0x01,
+	/* PMC payload is copied onto a predefined memory location on the
+	 * host platform.
+	 */
+	WMI_PMC_EXT_OP_START_HOST_MODE	= 0x02,
+	/* The PMC will be stopped. The last payload in the internal PMC
+	 * buffer will be copied to the FW/HOST memory, according to the
+	 * operation mode.
+	 */
+	WMI_PMC_EXT_OP_STOP		= 0x03,
+};
+
+enum wmi_pmc_status {
+	WMI_PMC_STATUS_OFF		= 0x00,
+	WMI_PMC_STATUS_ON_FW_MODE	= 0x01,
+	WMI_PMC_STATUS_ON_HOST_MODE	= 0x02,
+};
+
+/* WMI_PMC_EXT_CMDID */
+struct wmi_pmc_ext_cmd {
+	/* enum wmi_pmc_ext_op */
+	u8 operation;
+	u8 reserved[3];
+	/* relevant only when op is WMI_PMC_EXT_OP_START_HOST_MODE */
+	struct wmi_pmc_host_memory_info host_memory_info;
+} __packed;
+
+/* WMI_PMC_EXT_EVENTID */
+struct wmi_pmc_ext_event {
+	/* enum wmi_fw_status */
+	u8 status;
+	u8 reserved[3];
+} __packed;
+
+/* WMI_PMC_EXT_GET_STATUS_EVENTID */
+struct wmi_pmc_ext_get_status_event {
+	/* enum wmi_fw_status */
+	u8 status;
+	/* enum wmi_pmc_status */
+	u8 pmc_status;
+	u8 reserved[2];
+} __packed;
+
 enum wmi_aoa_meas_type {
 	WMI_AOA_PHASE_MEAS	= 0x00,
 	WMI_AOA_PHASE_AMP_MEAS	= 0x01,
@@ -2165,6 +2226,8 @@ enum wmi_event_id {
 	WMI_FW_VER_EVENTID				= 0x9004,
 	WMI_ACS_PASSIVE_SCAN_COMPLETE_EVENTID		= 0x9005,
 	WMI_INTERNAL_FW_SET_CHANNEL			= 0x9006,
+	WMI_PMC_EXT_EVENTID				= 0x1A23,
+	WMI_PMC_EXT_GET_STATUS_EVENTID			= 0x1A24,
 	WMI_COMMAND_NOT_SUPPORTED_EVENTID		= 0xFFFF,
 };
 

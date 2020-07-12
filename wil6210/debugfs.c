@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 /*
  * Copyright (c) 2012-2017 Qualcomm Atheros, Inc.
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/module.h>
@@ -1008,7 +1008,7 @@ static ssize_t wil_write_pmccfg(struct file *file, const char __user *buf,
 			wil_err(wil, "pmccfg: free does not have any params\n");
 			return -EINVAL;
 		}
-		wil_pmc_free(wil, true);
+		wil_pmc_free(wil);
 	} else {
 		wil_err(wil, "pmccfg: Unrecognized command \"%s\"\n", cmd);
 		return -EINVAL;
@@ -2820,8 +2820,6 @@ void wil6210_debugfs_remove(struct wil6210_priv *wil)
 	for (i = 0; i < max_assoc_sta; i++)
 		kfree(wil->sta[i].tx_latency_bins);
 
-	/* free pmc memory without sending command to fw, as it will
-	 * be reset on the way down anyway
-	 */
-	wil_pmc_free(wil, false);
+	/* stop PMC and free its memory */
+	wil_pmc_free(wil);
 }

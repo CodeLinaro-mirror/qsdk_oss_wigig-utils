@@ -14,6 +14,7 @@
 #include <linux/pm_runtime.h>
 #include "ipa.h"
 #include "radar.h"
+#include "pmc.h"
 
 int n_msi = 3;
 module_param(n_msi, int, 0444);
@@ -607,6 +608,7 @@ static void wil_pcie_remove(struct pci_dev *pdev)
 
 	wil6210_sysfs_remove(wil);
 	wil6210_debugfs_remove(wil);
+	wil_pmc_ext_stop(wil);
 	rtnl_lock();
 	wil_p2p_wdev_free(wil);
 	wil_remove_all_additional_vifs(wil);

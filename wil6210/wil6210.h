@@ -826,6 +826,12 @@ struct pmc_ctx {
 	int			last_cmd_status;
 	int			num_descriptors;
 	int			descriptor_size;
+	/* continuous PMC support */
+	u32			sw_head_reg;
+	/* last known hw descriptor written by pmc */
+	u32			sw_head;
+	u32			sw_tail; /* last descriptor the pmc handled */
+	__le32			pmc_ext_fw_info_address;
 };
 
 struct wil_halp {
@@ -1153,6 +1159,8 @@ struct wil6210_priv {
 	u8 ap_ps; /* AP mode power save enabled */
 
 	struct pmc_ctx pmc;
+	u8 pmc_ext_host;
+	u16 pmc_ext_ring_order;
 
 	u8 p2p_dev_started;
 
@@ -1653,4 +1661,9 @@ void update_supported_bands(struct wil6210_priv *wil);
 int wmi_reset_spi_slave(struct wil6210_priv *wil);
 
 void wil_clear_fw_log_addr(struct wil6210_priv *wil);
+
+int wmi_pmc_alloc(struct wil6210_priv *wil, u64 mem_base, u16 ring_size);
+int wmi_pmc_free(struct wil6210_priv *wil);
+
+int wmi_pmc_ext_stop(struct wil6210_priv *wil);
 #endif /* __WIL6210_H__ */

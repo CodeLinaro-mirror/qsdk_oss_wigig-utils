@@ -15,6 +15,7 @@
 #include "wmi.h"
 #include "boot_loader.h"
 #include "ipa.h"
+#include "pmc.h"
 
 #define WAIT_FOR_HALP_VOTE_MS 100
 #define WAIT_FOR_SCAN_ABORT_MS 1000
@@ -805,6 +806,8 @@ int wil_priv_init(struct wil6210_priv *wil)
 
 	wil->amsdu_en = 1;
 	wil->fw_state = WIL_FW_STATE_DOWN;
+	wil->pmc_ext_host = 0;
+	wil->pmc_ext_ring_order = WIL_PMC_EXT_RING_ORDER_DEF;
 
 	return 0;
 
@@ -1652,6 +1655,9 @@ static void wil_pre_fw_config(struct wil6210_priv *wil)
 						(CALIB_RESULT_SIGNATURE << 8));
 		wil_w(wil, RGF_USER_FW_CALIB_RESULT, (u32 __force)val);
 	}
+
+	/* configure PMC */
+	wil_pmc_ext_pre_config(wil);
 }
 
 static int wil_restore_vifs(struct wil6210_priv *wil)
@@ -1920,6 +1926,13 @@ int wil_reset(struct wil6210_priv *wil, bool load_fw)
 
 			wmi_set_tof_tx_rx_offset(wil, ftm->tx_offset,
 						 ftm->rx_offset);
+		}
+
+		rc = wil_pmc_ext_post_config(wil);
+		if (rc) {
+			wil_err(wil, "pmc post config failed, rc %d\n",
+				rc);
+			rc = 0;
 		}
 
 		wil->tx_reserved_entries = ((drop_if_ring_full || ac_queues) ?
