@@ -199,6 +199,7 @@ enum wil_nl_60g_generic_cmd {
 	NL_60G_GEN_GET_FW_STATE,
 	NL_60G_GEN_AUTO_RADAR_RX_CONFIG, /* automotive radar */
 	NL_60G_GEN_GET_STA_INFO,
+	NL_60G_GEN_GET_FW_CAPA,
 };
 
 struct wil_nl_60g_send_receive_wmi {
@@ -265,6 +266,13 @@ enum qca_wlan_vendor_driver_capa {
 
 enum qca_wlan_vendor_nl60g_sta_info {
 	QCA_WLAN_VENDOR_ATTR_STA_INFO,
+};
+
+enum qca_wlan_vendor_driver_fw_capa {
+	/* wil->fw_capabilities bitmap. A variable length
+	 * buffer, 32 bit units, little endian
+	 */
+	QCA_WLAN_VENDOR_ATTR_DRIVER_FW_CAPA,
 };
 
 enum qca_wlan_vendor_nl60g_memio {
