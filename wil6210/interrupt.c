@@ -39,7 +39,8 @@
 #define WIL6210_IMC_MISC_NO_HALP	(ISR_MISC_FW_READY | \
 					 ISR_MISC_MBOX_EVT | \
 					 ISR_MISC_FW_ERROR | \
-					 ISR_MISC_RADAR    | \
+					 ISR_MISC_XR_WATERMARK_HIGH | \
+					 ISR_MISC_XR_WATERMARK_LOW  | \
 					 ISR_MISC_XR1      | \
 					 ISR_MISC_XR2)
 #define WIL6210_IMC_MISC		(WIL6210_IMC_MISC_NO_HALP | \
@@ -597,12 +598,6 @@ irqreturn_t wil6210_irq_misc(int irq, void *cookie)
 		}
 	}
 
-	if (isr & ISR_MISC_RADAR) {
-		wil_dbg_irq(wil, "irq_misc: RADAR\n");
-		wil_rdr_isr(wil);
-		isr &= ~ISR_MISC_RADAR;
-	}
-
 	if (isr & ISR_MISC_XR1) {
 		wil_dbg_irq(wil, "irq_misc: ISR_MISC_XR1\n");
 		isr &= ~ISR_MISC_XR1;
@@ -648,6 +643,16 @@ irqreturn_t wil6210_irq_misc_thread(int irq, void *cookie)
 		wil_dbg_irq(wil, "MBOX event\n");
 		wmi_recv_cmd(wil);
 		isr &= ~ISR_MISC_MBOX_EVT;
+	}
+
+	if (isr & ISR_MISC_XR_WATERMARK_HIGH) {
+		wil_info(wil, "High watermark interrupt detected\n");
+		isr &= ~ISR_MISC_XR_WATERMARK_HIGH;
+	}
+
+	if (isr & ISR_MISC_XR_WATERMARK_LOW) {
+		wil_info(wil, "Low watermark interrupt detected\n");
+		isr &= ~ISR_MISC_XR_WATERMARK_LOW;
 	}
 
 	if (isr)
