@@ -111,16 +111,11 @@ static int wil_do_ioctl(struct net_device *ndev, struct ifreq *ifr, int cmd)
  * AC_BE -> queue 1
  * AC_BK -> queue 0
  */
-static u16 wil_select_queue(struct net_device *ndev,
-			    struct sk_buff *skb,
-			    struct net_device *sb_dev)
+u16 wil_skb_priorty_to_queue(struct wil6210_priv *wil,
+			     struct sk_buff *skb)
 {
-	static const u16 wil_1d_to_queue[8] = {1, 0, 0, 1, 2, 2, 3, 3};
-	struct wil6210_priv *wil = ndev_to_wil(ndev);
+	static const u16 wil_1d_to_queue[8] = {0, 0, 1, 1, 2, 2, 3, 3};
 	u16 qid;
-
-	if (!ac_queues)
-		return 0;
 
 	/* determine the priority */
 	if (wil_is_special_packet(skb))
@@ -134,6 +129,18 @@ static u16 wil_select_queue(struct net_device *ndev,
 		     skb->priority, qid);
 
 	return qid;
+}
+
+static u16 wil_select_queue(struct net_device *ndev,
+			    struct sk_buff *skb,
+			    struct net_device *sb_dev)
+{
+	struct wil6210_priv *wil = ndev_to_wil(ndev);
+
+	if (!ac_queues)
+		return 0;
+
+	return wil_skb_priorty_to_queue(wil, skb);
 }
 
 static const struct net_device_ops wil_netdev_ops = {

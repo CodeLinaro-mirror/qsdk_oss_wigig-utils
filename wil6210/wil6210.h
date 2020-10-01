@@ -1656,4 +1656,8 @@ void update_supported_bands(struct wil6210_priv *wil);
 int wmi_reset_spi_slave(struct wil6210_priv *wil);
 
 void wil_clear_fw_log_addr(struct wil6210_priv *wil);
+
+u16 wil_skb_priorty_to_queue(struct wil6210_priv *wil,
+			     struct sk_buff *skb);
+
 #endif /* __WIL6210_H__ */

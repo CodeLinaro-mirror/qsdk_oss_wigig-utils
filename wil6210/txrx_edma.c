@@ -1518,6 +1518,7 @@ static int wil_tx_tso_gen_desc(struct wil6210_priv *wil, void *buff_addr,
 	wil_tx_desc_offload_setup_tso_edma(d, tso_desc_type, is_ipv4,
 					   tcp_hdr_len,
 					   skb_net_hdr_len, mss);
+	d->mac.scratchpad |= wil_skb_priorty_to_queue(wil, skb);
 
 	/* hold reference to skb
 	 * to prevent skb release before accounting

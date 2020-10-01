@@ -2147,6 +2147,7 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 	int avail = wil_ring_avail_tx(ring) -
 		(special_packet ? 0 : txdata->tx_reserved_count);
 	u8 ctx_flags = special_packet ? WIL_CTX_FLAG_RESERVED_USED : 0;
+	u16 ac_queue;
 
 	wil_dbg_txrx(wil, "tx_ring: %d bytes to ring %d, nr_frags %d\n",
 		     skb->len, ring_index, nr_frags);
@@ -2198,6 +2199,8 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 
 	ring->ctx[i].nr_frags = nr_frags;
 	wil_tx_desc_set_nr_frags(d, nr_frags + 1);
+	ac_queue = wil_skb_priorty_to_queue(wil, skb);
+	d->mac.ucode_cmd |= ac_queue << 16;
 
 	/* middle segments */
 	for (; f < nr_frags; f++) {
@@ -2227,6 +2230,7 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 		 * it will succeed here too
 		 */
 		wil_tx_desc_offload_setup(d, skb);
+		d->mac.ucode_cmd |= ac_queue << 16;
 	}
 	/* for the last seg only */
 	d->dma.d0 |= BIT(DMA_CFG_DESC_TX_0_CMD_EOP_POS);
