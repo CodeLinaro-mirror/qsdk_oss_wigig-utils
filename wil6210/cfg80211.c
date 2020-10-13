@@ -4106,12 +4106,38 @@ static int wil_nl_60g_pmc_handle(struct wil6210_priv *wil,
 	int rc;
 
 	switch (hdr->cmd_id) {
+	case NL_60G_PMC_ALLOC:
+	{
+		struct wil_nl_60g_pmc_alloc *alloc_cmd;
+
+		if (len < sizeof(struct wil_nl_60g_pmc_alloc))
+			return -EINVAL;
+
+		alloc_cmd = (struct wil_nl_60g_pmc_alloc *)hdr;
+		rc = wil_pmc_ext_alloc(wil, alloc_cmd->num_desc,
+				       alloc_cmd->payload_size);
+		if (rc)
+			return rc;
+
+		wil_info(wil,
+			 "NL_60G_PMC_ALLOC succeeded. num_desc=%d payload_size=%d\n",
+			 alloc_cmd->num_desc, alloc_cmd->payload_size);
+
+		break;
+	}
+	case NL_60G_PMC_FREE:
+		/* pmc_ext_free, it first stops the PMC, and then it frees its
+		 * allocated memory. This NL command does not fail, it always
+		 * returns success.
+		 */
+		rc = wil_pmc_ext_free(wil);
+
+		wil_info(wil, "NL_60G_PMC_FREE finished\n");
+		break;
 	case NL_60G_PMC_GET_DATA:
 		rc = wil_nl_60g_pmc_handle_data_command(wil, hdr, len);
 		break;
 	case NL_60G_PMC_GET_DESC_DATA:
-	case NL_60G_PMC_ALLOC:
-	case NL_60G_PMC_FREE:
 		return -EOPNOTSUPP;
 	default:
 		rc = -EINVAL;

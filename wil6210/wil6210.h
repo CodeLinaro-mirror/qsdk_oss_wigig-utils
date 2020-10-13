@@ -1665,5 +1665,8 @@ void wil_clear_fw_log_addr(struct wil6210_priv *wil);
 int wmi_pmc_alloc(struct wil6210_priv *wil, u64 mem_base, u16 ring_size);
 int wmi_pmc_free(struct wil6210_priv *wil);
 
+int wmi_pmc_ext_start_host(struct wil6210_priv *wil, u64 mem_base,
+			   u16 ring_size, u16 payload_size);
 int wmi_pmc_ext_stop(struct wil6210_priv *wil);
+int wmi_pmc_ext_get_status(struct wil6210_priv *wil);
 #endif /* __WIL6210_H__ */

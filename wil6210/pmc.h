@@ -27,7 +27,11 @@ void wil_pmc_alloc(struct wil6210_priv *wil,
 		   int num_descriptors, int descriptor_size);
 void wil_pmc_free(struct wil6210_priv *wil);
 
+int wil_pmc_ext_alloc(struct wil6210_priv *wil, int num_descriptors,
+		      int descriptor_size);
+int wil_pmc_ext_free(struct wil6210_priv *wil);
 void wil_pmc_ext_stop(struct wil6210_priv *wil);
+const char *wil_pmc_ext_get_status(struct wil6210_priv *wil);
 
 int wil_pmc_last_cmd_status(struct wil6210_priv *wil);
 ssize_t wil_pmc_read(struct file *, char __user *, size_t, loff_t *);

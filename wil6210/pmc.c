@@ -679,6 +679,61 @@ int wil_pmc_ext_post_config(struct wil6210_priv *wil)
 	return 0;
 }
 
+int wil_pmc_ext_alloc(struct wil6210_priv *wil, int num_descriptors,
+		      int descriptor_size)
+{
+	struct pmc_ctx *pmc = &wil->pmc;
+	int rc;
+
+	if (!test_bit(WMI_FW_CAPABILITY_PMC_LOG, wil->fw_capabilities)) {
+		wil_err(wil, "continuous PMC not supported\n");
+		return -EINVAL;
+	}
+
+	mutex_lock(&pmc->lock);
+
+	if (wil_is_pmc_allocated(pmc)) {
+		wil_err(wil, "error, pmc is allocated!\n");
+		mutex_unlock(&pmc->lock);
+		return -EPERM;
+	}
+
+	pmc->sw_head = 0;
+	pmc->sw_tail = 0;
+
+	rc = wil_pmc_mem_alloc(wil, num_descriptors, descriptor_size);
+	if (rc)
+		goto out;
+
+	rc = wmi_pmc_ext_start_host(wil, pmc->pring_pa, num_descriptors,
+				    descriptor_size);
+	if (rc) {
+		wil_pmc_mem_free(wil);
+		goto out;
+	}
+
+	if (!pmc->sw_head_reg && wil_pmc_get_sw_head_reg(wil)) {
+		wil_err(wil, "error, could not get sw head register\n");
+		wil_pmc_ext_stop(wil);
+		rc = -EINVAL;
+	}
+
+out:
+	if (!rc)
+		wil->pmc_ext_host = 1;
+
+	mutex_unlock(&pmc->lock);
+
+	return rc;
+}
+
+int wil_pmc_ext_free(struct wil6210_priv *wil)
+{
+	wil_pmc_ext_stop(wil);
+
+	return 0;
+}
+
 void wil_pmc_ext_stop(struct wil6210_priv *wil)
 {
 	struct pmc_ctx *pmc = &wil->pmc;
@@ -690,6 +745,27 @@ void wil_pmc_ext_stop(struct wil6210_priv *wil)
 
 	wmi_pmc_ext_stop(wil);
 	wil_pmc_mem_free(wil);
+	wil->pmc_ext_host = 0;
 
 	mutex_unlock(&pmc->lock);
+}
+
+const char *wil_pmc_ext_get_status(struct wil6210_priv *wil)
+{
+	int status;
+
+	if (!test_bit(WMI_FW_CAPABILITY_PMC_LOG, wil->fw_capabilities))
+		return "continuous PMC not supported";
+
+	status = wmi_pmc_ext_get_status(wil);
+	switch (status) {
+	case WMI_PMC_STATUS_OFF:
+		return "PMC_STATUS_OFF";
+	case WMI_PMC_STATUS_ON_FW_MODE:
+		return "PMC_STATUS_ON_FW_MODE";
+	case WMI_PMC_STATUS_ON_HOST_MODE:
+		return "PMC_STATUS_ON_HOST_MODE";
+	default:
+		return "unknown status";
+	}
 }

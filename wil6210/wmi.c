@@ -500,6 +500,8 @@ static const char *cmdid2name(u16 cmdid)
 		return "WMI_RADAR_PCI_CONTROL_CMD";
 	case WMI_PMC_EXT_CMDID:
 		return "WMI_PMC_EXT_CMD";
+	case WMI_PMC_EXT_GET_STATUS_CMDID:
+		return "WMI_PMC_EXT_GET_STATUS_CMD";
 	default:
 		return "Untracked CMD";
 	}
@@ -666,6 +668,8 @@ static const char *eventid2name(u16 eventid)
 		return "WMI_RADAR_PCI_CONTROL_EVENT";
 	case WMI_PMC_EXT_EVENTID:
 		return "WMI_PMC_EXT_EVENT";
+	case WMI_PMC_EXT_GET_STATUS_EVENTID:
+		return "WMI_PMC_EXT_GET_STATUS_EVENT";
 	default:
 		return "Untracked EVENT";
 	}
@@ -4511,7 +4515,43 @@ wmi_pmc_ext_command(struct wil6210_priv *wil, u64 mem_base, u16 ring_size,
 	return rc;
 }
 
+int wmi_pmc_ext_start_host(struct wil6210_priv *wil, u64 mem_base,
+			   u16 ring_size, u16 payload_size)
+{
+	return wmi_pmc_ext_command(wil, mem_base, ring_size, payload_size,
+				   WMI_PMC_EXT_OP_START_HOST_MODE);
+}
+
 int wmi_pmc_ext_stop(struct wil6210_priv *wil)
 {
 	return wmi_pmc_ext_command(wil, 0, 0, 0, WMI_PMC_EXT_OP_STOP);
+}
+
+int wmi_pmc_ext_get_status(struct wil6210_priv *wil)
+{
+	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
+	struct {
+		struct wmi_cmd_hdr hdr;
+		struct wmi_pmc_ext_get_status_event evt;
+	} __packed reply = {
+		.evt = {.status = WMI_FW_STATUS_FAILURE},
+	};
+	int rc;
+
+	rc = wmi_call(wil, WMI_PMC_EXT_GET_STATUS_CMDID, vif->mid, NULL, 0,
+		      WMI_PMC_EXT_GET_STATUS_EVENTID, &reply, sizeof(reply),
+		      WIL_WMI_CALL_GENERAL_TO_MS);
+	if (rc) {
+		wil_err(wil, "WMI_PMC_EXT_GET_STATUS_CMDID failed, rc %d\n",
+			rc);
+		return rc;
+	}
+
+	if (reply.evt.status != WMI_FW_STATUS_SUCCESS) {
+		wil_err(wil, "WMI_PMC_EXT_GET_STATUS_CMDID failed, status %d\n",
+			reply.evt.status);
+		return -EINVAL;
+	}
+
+	return reply.evt.pmc_status;
 }
