@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 /*
  * Copyright (c) 2012-2017 Qualcomm Atheros, Inc.
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/moduleparam.h>
@@ -2068,7 +2068,13 @@ void wmi_recv_cmd(struct wil6210_priv *wil)
 			u16 id = le16_to_cpu(wmi->command_id);
 			u8 mid = wmi->mid;
 			u32 tstamp = le32_to_cpu(wmi->fw_timestamp);
-			wil_nl_60g_receive_wmi_evt(wil, cmd, len);
+			struct wil6210_vif *vif = NULL;
+
+			if (mid < GET_MAX_VIFS(wil))
+				vif = wil->vifs[mid];
+			if (!vif)
+				vif = ndev_to_vif(wil->main_ndev);
+			wil_nl_60g_receive_wmi_evt(vif, cmd, len);
 			if (test_bit(wil_status_resuming, wil->status)) {
 				if (id == WMI_TRAFFIC_RESUME_EVENTID)
 					clear_bit(wil_status_resuming,

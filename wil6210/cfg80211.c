@@ -4162,8 +4162,10 @@ static int wil_nl_60g_handle_cmd(struct wiphy *wiphy, struct wireless_dev *wdev,
 	return rc;
 }
 
-void wil_nl_60g_receive_wmi_evt(struct wil6210_priv *wil, u8 *cmd, int len)
+void wil_nl_60g_receive_wmi_evt(struct wil6210_vif *vif, u8 *cmd, int len)
 {
+	struct wil6210_priv *wil = vif_to_wil(vif);
+	struct wireless_dev *wdev = vif_to_wdev(vif);
 	struct sk_buff *vendor_event = NULL;
 	struct wil_nl_60g_event *evt;
 	struct wil_nl_60g_send_receive_wmi *wmi_buf;
@@ -4194,7 +4196,7 @@ void wil_nl_60g_receive_wmi_evt(struct wil6210_priv *wil, u8 *cmd, int len)
 
 	vendor_event =
 		cfg80211_vendor_event_alloc(wil_to_wiphy(wil),
-					    NULL,
+					    wdev,
 					    data_len + 4 + NLMSG_HDRLEN +
 					    sizeof(*evt) + sizeof(*wmi_buf),
 					    QCA_EVENT_UNSPEC_INDEX,
