@@ -306,6 +306,21 @@ enum qca_wlan_vendor_pmc_get_data {
 	 * buffer.
 	 */
 	QCA_WLAN_VENDOR_ATTR_PMC_MIN_DATA_LENGTH,
+	/* This attribute stores the first descriptor index of the PMC that
+	 * the driver starts dumping the data from.
+	 * This attribute will be set in the command reply only when
+	 * QCA_WLAN_VENDOR_ATTR_PMC_DATA attribute is set also.
+	 */
+	QCA_WLAN_VENDOR_ATTR_PMC_DATA_FIRST_DESC,
+	/* This attribute stores the last (next) descriptor index of the PMC
+	 * that the driver finished dumping the data from. This index fullfills
+	 * the following formula:
+	 * Last desc = (first desc + number of descriptors copied to data attr)%
+	 *              ring_size;
+	 * This attribute will be set in the command reply only when
+	 * QCA_WLAN_VENDOR_ATTR_PMC_DATA attribute is set also.
+	 */
+	QCA_WLAN_VENDOR_ATTR_PMC_DATA_LAST_DESC,
 };
 
 struct wil_nl_60g_event {
@@ -3980,7 +3995,7 @@ wil_nl_60g_pmc_handle_data_command(struct wil6210_priv *wil,
 {
 	struct sk_buff *skb;
 	u8 extra_data = 0, *data_buffer = NULL;
-	u32 buffer_length, bytes = 0;
+	u32 buffer_length, bytes = 0, first_desc = 0, last_desc = 0;
 	int rc = 0;
 	struct wil_nl_60g_pmc_get_data *pmc_get_data_cmd;
 
@@ -4012,7 +4027,8 @@ wil_nl_60g_pmc_handle_data_command(struct wil6210_priv *wil,
 	}
 
 	if (pmc_get_data_cmd->num_bytes == 0) {
-		rc = wil_pmc_ext_get_data(wil, NULL, 0, &bytes, &extra_data);
+		rc = wil_pmc_ext_get_data(wil, NULL, 0, &bytes, &extra_data,
+					  NULL, NULL);
 		if (rc)
 			goto out_free;
 
@@ -4035,13 +4051,27 @@ wil_nl_60g_pmc_handle_data_command(struct wil6210_priv *wil,
 	}
 
 	rc = wil_pmc_ext_get_data(wil, data_buffer, buffer_length, &bytes,
-				  &extra_data);
+				  &extra_data, &first_desc, &last_desc);
 	if (rc)
 		goto out_free;
 
 	rc = nla_put(skb, QCA_WLAN_VENDOR_ATTR_PMC_DATA, bytes, data_buffer);
 	if (rc) {
 		wil_err(wil, "failed to fill QCA_WLAN_VENDOR_ATTR_PMC_DATA\n");
+		goto out_free;
+	}
+	rc = nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_PMC_DATA_FIRST_DESC,
+			 first_desc);
+	if (rc) {
+		wil_err(wil,
+			"failed to fill QCA_WLAN_VENDOR_ATTR_PMC_DATA_FIRST_DESC\n");
+		goto out_free;
+	}
+	rc = nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_PMC_DATA_LAST_DESC,
+			 last_desc);
+	if (rc) {
+		wil_err(wil,
+			"failed to fill QCA_WLAN_VENDOR_ATTR_PMC_DATA_LAST_DESC\n");
 		goto out_free;
 	}
 

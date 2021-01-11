@@ -35,7 +35,8 @@ loff_t wil_pmc_llseek(struct file *filp, loff_t off, int whence);
 int wil_pmcring_read(struct seq_file *s, void *data);
 
 int wil_pmc_ext_get_data(struct wil6210_priv *wil, u8 *buffer, u32 buffer_size,
-			 u32 *bytes, u8 *more_data);
+			 u32 *bytes, u8 *extra_data, u32 *first_desc,
+			 u32 *last_desc);
 
 void wil_pmc_ext_pre_config(struct wil6210_priv *wil);
 int wil_pmc_ext_post_config(struct wil6210_priv *wil);

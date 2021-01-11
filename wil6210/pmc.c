@@ -497,10 +497,13 @@ int wil_pmcring_read(struct seq_file *s, void *data)
  * a buffer. The function sets extra_data flag if there is more data to read.
  *
  * In case the buffer_size = 0, the function caluclates the data size which
- * is waiting in the PMC ring and return its value in bytes parameter.
+ * is waiting in the PMC ring and return its value in bytes parameter,
+ * first_desc and last_desc will not be used, caller should pass it null.
+ * In case buffer_size > 0, first_desc and last_desc must be non-NULL.
  */
 int wil_pmc_ext_get_data(struct wil6210_priv *wil, u8 *buffer, u32 buffer_size,
-			 u32 *bytes, u8 *extra_data)
+			 u32 *bytes, u8 *extra_data, u32 *first_desc,
+			 u32 *last_desc)
 {
 	struct pmc_ctx *pmc = &wil->pmc;
 	int i;
@@ -532,8 +535,18 @@ int wil_pmc_ext_get_data(struct wil6210_priv *wil, u8 *buffer, u32 buffer_size,
 		return -EINVAL;
 	}
 
+	if (buffer_size && (!first_desc || !last_desc)) {
+		wil_err(wil, "first and last desc should not be null\n");
+		mutex_unlock(&pmc->lock);
+
+		return -EINVAL;
+	}
+
 	*bytes = 0;
 	*extra_data = 0;
+	if (buffer_size)
+		*first_desc = pmc->sw_tail;
+
 	/* read the data into the buffer */
 	for (i = pmc->sw_tail; i != pmc->sw_head;) {
 		u16 length = le16_to_cpu(pmc->pring_va[i].dma.length);
@@ -543,6 +556,7 @@ int wil_pmc_ext_get_data(struct wil6210_priv *wil, u8 *buffer, u32 buffer_size,
 		 */
 		if (buffer_size && (length + bytes_count > buffer_size)) {
 			pmc->sw_tail = i;
+			*last_desc = pmc->sw_tail;
 			*extra_data = 1;
 			*bytes = bytes_count;
 			mutex_unlock(&pmc->lock);
@@ -574,9 +588,11 @@ int wil_pmc_ext_get_data(struct wil6210_priv *wil, u8 *buffer, u32 buffer_size,
 	}
 
 	*bytes = bytes_count;
-	if (buffer_size)
+	if (buffer_size) {
 		/* update the sw_tail as we went over all the descriptors */
 		pmc->sw_tail = pmc->sw_head;
+		*last_desc = pmc->sw_tail;
+	}
 
 	mutex_unlock(&pmc->lock);
 
