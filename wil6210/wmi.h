@@ -1486,6 +1486,19 @@ struct wmi_pmc_cmd {
 	__le64 mem_base;
 } __packed;
 
+/* Host will use below struct to provide memory info which is required only
+ * during FW boot
+ */
+struct wmi_pmc_ext_host_memory_info {
+	/* Valid canary data */
+	__le32 canary_data;
+	__le64 ring_base_addr;
+	/* How many DMA RX-descriptors are contained in the ring */
+	__le16 ring_size;
+	/* The size of payload which is reserved per descriptor */
+	__le16 payload_size_bytes;
+} __packed;
+
 /* relevant only when op is WMI_PMC_EXT_OP_START_HOST_MODE */
 struct wmi_pmc_host_memory_info {
 	__le64 ring_base_addr;

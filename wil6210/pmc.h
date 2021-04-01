@@ -16,12 +16,6 @@
 #define WIL_PMC_RINGS_INDEX_MAX (12)
 #define WIL_PMC_INFO_SECTION_CANARY_VALUE (0xBACA1234)
 
-/* This struct defines the scratchpad memory which is reserved for the driver */
-struct wil_pmc_ext_host_info {
-	u32 data_validity_canary;
-	struct wmi_pmc_host_memory_info mem_info;
-} __packed;
-
 void wil_pmc_init(struct wil6210_priv *wil);
 void wil_pmc_alloc(struct wil6210_priv *wil,
 		   int num_descriptors, int descriptor_size);

@@ -680,7 +680,7 @@ out:
 
 void wil_pmc_ext_pre_config(struct wil6210_priv *wil)
 {
-	struct wil_pmc_ext_host_info info = {0};
+	struct wmi_pmc_ext_host_memory_info info = {0};
 	struct pmc_ctx *pmc = &wil->pmc;
 	void __iomem *dst;
 	int rc;
@@ -692,7 +692,7 @@ void wil_pmc_ext_pre_config(struct wil6210_priv *wil)
 		return;
 
 	dst = wmi_buffer_block(wil, pmc->pmc_ext_fw_info_address,
-			       sizeof(struct wil_pmc_ext_host_info));
+			       sizeof(struct wmi_pmc_ext_host_memory_info));
 	if (!dst || !pmc->pmc_ext_fw_info_address) {
 		wil_info(wil, "Invalid pmc fw info address 0x%x. Fallback into PMC FW mode",
 			 le32_to_cpu(pmc->pmc_ext_fw_info_address));
@@ -720,18 +720,18 @@ void wil_pmc_ext_pre_config(struct wil6210_priv *wil)
 	pmc->sw_tail = 0;
 
 	/* set fw PMC data before releasing fw cpu */
-	info.mem_info.ring_base_addr = cpu_to_le64(pmc->pring_pa);
-	info.mem_info.ring_size = cpu_to_le16(pmc->num_descriptors);
-	info.mem_info.payload_size_bytes = cpu_to_le16(pmc->descriptor_size);
-	info.data_validity_canary = WIL_PMC_INFO_SECTION_CANARY_VALUE;
+	info.ring_base_addr = cpu_to_le64(pmc->pring_pa);
+	info.ring_size = cpu_to_le16(pmc->num_descriptors);
+	info.payload_size_bytes = cpu_to_le16(pmc->descriptor_size);
+	info.canary_data = cpu_to_le32(WIL_PMC_INFO_SECTION_CANARY_VALUE);
 
 	wil_dbg_misc(wil,
 		     "PMC ring_base_addr=%llx ring_size=%d payload_size=%d\n",
-		     info.mem_info.ring_base_addr, info.mem_info.ring_size,
-		     info.mem_info.payload_size_bytes);
+		     info.ring_base_addr, info.ring_size,
+		     info.payload_size_bytes);
 
 	wil_memcpy_toio_32(dst,
-			   &info, sizeof(struct wil_pmc_ext_host_info));
+			   &info, sizeof(struct wmi_pmc_ext_host_memory_info));
 
 	mutex_unlock(&pmc->lock);
 }
