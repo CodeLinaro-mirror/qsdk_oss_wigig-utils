@@ -309,7 +309,36 @@ static int __fw_handle_data(struct wil6210_priv *wil, const void *data,
 		return -EINVAL;
 	wil_dbg_fw(wil, "write [0x%08x] <== %zu bytes\n", le32_to_cpu(addr), s);
 	wil_memcpy_toio_32(dst, d->data, s);
-	wmb(); /* finish before processing next record */
+
+	/* finish before processing next record */
+	wmb();
+
+	return 0;
+}
+
+/*
+ * __copy_data_to_fw() - copies data to firmware memory
+ *
+ * @wil: pointer to wil private data
+ * @data: pointer to buffer containting data to be copied
+ * @size: size of data to be copied to firmware memory
+ * @addr: address of firmware where data needs to be copied
+ *
+ * Return: 0 on success else returns a error
+ */
+static int __copy_data_to_fw(struct wil6210_priv *wil, const void *data,
+			     unsigned int size, __le32 addr)
+{
+	void __iomem *dst;
+
+	if (!wil_fw_addr_check(wil, &dst, addr, size, "address"))
+		return -EINVAL;
+	wil_dbg_fw(wil, "Copy data to fw addr [0x%08x] <== %u bytes\n",
+		   le32_to_cpu(addr), size);
+	wil_memcpy_toio_32(dst, data, size);
+
+	/* ensure data is written to fw memory */
+	wmb();
 
 	return 0;
 }
@@ -614,6 +643,26 @@ static int wil_fw_handle_record(struct wil6210_priv *wil, int type,
 	return -EINVAL;
 }
 
+/*
+ * wil_brd_free_channel_data() - frees the brd channel data buffers
+ *
+ * @wil: pointer to wil private data
+ * @num_chan: number of channels brd data buffers to be freed
+ *
+ * Return: none
+ */
+static void wil_brd_free_channel_data(struct wil6210_priv *wil, int num_chan)
+{
+	int idx;
+
+	for (idx = 0; idx < num_chan; idx++) {
+		wil->brd_sections.ch_buf_alloc_size[idx] = 0;
+		wil->brd_sections.ch_buf_size[idx] = 0;
+		kfree(wil->brd_sections.ch_buf[idx]);
+		wil->brd_sections.ch_buf[idx] = NULL;
+	}
+}
+
 /**
  * wil_fw_process - process section from FW file
  * if load is true: Load the FW and uCode code and data to the
@@ -688,6 +737,7 @@ int wil_request_firmware(struct wil6210_priv *wil, const char *name,
 	wil->num_of_brd_entries = 0;
 	kfree(wil->brd_info);
 	wil->brd_info = NULL;
+	wil_brd_free_channel_data(wil, WIL_BRD_NUM_CHANNELS);
 
 	for (sz = fw->size, d = fw->data; sz; sz -= rc1, d += rc1) {
 		rc1 = wil_fw_verify(wil, d, sz);
@@ -703,11 +753,660 @@ int wil_request_firmware(struct wil6210_priv *wil, const char *name,
 	if (test_bit(WMI_FW_CAPABILITY_PMC_LOG, wil->fw_capabilities))
 		wil->pmc_continuous_mode = true;
 
+	if (test_bit(WMI_FW_CAPABILITY_DYNAMIC_BRD_LOADING,
+		     wil->fw_capabilities))
+		wil->dynamic_brd_loading = true;
+
 out:
 	release_firmware(fw);
 	if (rc)
 		wil_err_fw(wil, "Loading <%s> failed, rc %d\n", name, rc);
 	return rc;
+}
+
+/* Wigig CB1 & CB2 Channel numbers */
+static const int
+wil_brd_ch_idx_to_ch_num[WIL_BRD_NUM_CHANNELS] = { 1, 2, 3, 4, 5, 6, 9, 10, 11 };
+
+#ifdef WIL_DYNAMIC_BRD_DEBUG
+/*
+ * wil_brd_debug_print_ch_data() - Logs the brd channel section data
+ *
+ * @wil: pointer to wil private data
+ * @ch_num: channel number
+ * @ch_buf: channel buffer
+ * @offset: offset of channel data
+ * @end: end offset of channel data
+ * @str: string represention which channel section
+ *
+ * Return: None
+ */
+void
+wil_brd_debug_print_ch_data(struct wil6210_priv *wil, int ch_num,
+			    unsigned char *ch_buf, int offset, int end,
+			    const unsigned char *str)
+{
+	unsigned int *dbg_buf = (unsigned int *)ch_buf;
+	int i = 0;
+
+	/* Print first 40bytes, and last 40bytes of buffer for debug */
+	for (; i < 10; i++)
+		wil_dbg_fw(wil, "ch%d %s offset=%d data[%d]=0x%x\n",
+			   ch_num, str, offset, i * 4, dbg_buf[i]);
+	i = ((end / 4) - 10);
+
+	for (; i < (end / 4); i++)
+		wil_dbg_fw(wil, "ch%d %s offset=%d data[%d]=0x%x\n",
+			   ch_num, str, offset, i * 4, dbg_buf[i]);
+}
+
+/*
+ * wil_brd_debug_print_hdr_sections() - Logs the brd channel sections details
+ *
+ * @wil: pointer to wil private data
+ *
+ * Return: None
+ */
+void wil_brd_debug_print_hdr_sections(struct wil6210_priv *wil)
+{
+	struct wil_brd_hdr_sections *brd_hdr_sections;
+	struct wil_brd_ch_sections *brd_ch_sections;
+	int ch_idx, ch_num;
+
+	brd_hdr_sections = &wil->brd_sections.hdr_section;
+
+	wil_dbg_fw(wil, "BRD file_format_pattern = 0x%x\n",
+		   brd_hdr_sections->file_format_pattern);
+	wil_dbg_fw(wil, "BRD file_format_version = 0x%x\n",
+		   brd_hdr_sections->file_format_version);
+	wil_dbg_fw(wil, "BRD common_rf_section_pointer = %d\n",
+		   brd_hdr_sections->crf_ptr);
+	wil_dbg_fw(wil, "BRD common_rf_section_lines = %d\n",
+		   brd_hdr_sections->crf_lines);
+	wil_dbg_fw(wil, "BRD parameters_section_pointer = %d\n",
+		   brd_hdr_sections->params_ptr);
+	wil_dbg_fw(wil, "BRD parameters_section_lines = %d\n",
+		   brd_hdr_sections->params_lines);
+
+	for (ch_idx = 0; ch_idx < WIL_BRD_NUM_CHANNELS; ch_idx++) {
+		ch_num = wil_brd_ch_idx_to_ch_num[ch_idx];
+		brd_ch_sections = &wil->brd_sections.ch_sections[ch_idx];
+
+		/* Channel TSSI Section */
+		wil_dbg_fw(wil, "\n");
+		wil_dbg_fw(wil, "ch%d tssi_pointer = %d\n",
+			   ch_num, brd_ch_sections->tssi_ptr);
+		wil_dbg_fw(wil, "ch%d tssi_lines = %d\n",
+			   ch_num, brd_ch_sections->tssi_lines);
+
+		/* Channel RX Section */
+		wil_dbg_fw(wil, "ch%d rx_pointer = %d\n",
+			   ch_num, brd_ch_sections->rx_ptr);
+		wil_dbg_fw(wil, "ch%d rx_lines = %d\n",
+			   ch_num, brd_ch_sections->rx_lines);
+
+		/* Channel TX Section */
+		wil_dbg_fw(wil, "ch%d tx_pointer = %d\n",
+			   ch_num, brd_ch_sections->tx_ptr);
+		wil_dbg_fw(wil, "ch%d tx_lines = %d\n",
+			   ch_num, brd_ch_sections->tx_lines);
+
+		/* Channel RF Config data */
+		wil_dbg_fw(wil, "ch%d rf_pointer = %d\n",
+			   ch_num, brd_ch_sections->rf_ptr);
+		wil_dbg_fw(wil, "ch%d rf_lines = %d\n",
+			   ch_num, brd_ch_sections->rf_lines);
+	}
+}
+#endif /* WIL_DYNAMIC_BRD_DEBUG */
+
+/*
+ * wil_brd_channel_section_data_len() - calculates length of a channel
+ * section's data
+ *
+ * @wil: pointer to wil private data
+ * @ch_idx: channel idx
+ *
+ * Return: total length of channel sections data
+ */
+static int
+wil_brd_channel_section_data_len(struct wil6210_priv *wil, int ch_idx)
+{
+	struct wil_brd_ch_sections *brd_ch_sections;
+	int len;
+
+	brd_ch_sections = &wil->brd_sections.ch_sections[ch_idx];
+
+	len = (brd_ch_sections->tssi_lines * WIL_BRD_BYTES_PER_LINE);
+	len += (brd_ch_sections->tx_lines * WIL_BRD_BYTES_PER_LINE);
+	len += (brd_ch_sections->rx_lines * WIL_BRD_BYTES_PER_LINE);
+	len += (brd_ch_sections->rf_lines * WIL_BRD_BYTES_PER_LINE);
+
+	return len;
+}
+
+/*
+ * wil_brd_is_channel_subsection_valid() - checks if brd data of channel
+ * subsection is valid
+ *
+ * @sect_buf: pointer to channel section buffer
+ *
+ * Return: true if channel subsection is valid, else returns false
+ */
+static bool wil_brd_is_channel_subsection_valid(unsigned char *sect_buf)
+{
+	unsigned int *buf = (unsigned int *)sect_buf;
+
+	if (buf[0] == buf[1])
+		return true;
+	else
+		return false;
+}
+
+/*
+ * wil_brd_copy_channel_config_data() - copies channel brd config data
+ * to channel buffer
+ *
+ * @wil: pointer to wil private data
+ * @ch_idx: channel idx
+ * @ch_buf: pointer to channel buffer for copying channel brd config data
+ * @brd_data_start: pointer to start of brd data
+ *
+ * Return: 0 on success, else error value on failure
+ */
+static int
+wil_brd_copy_channel_config_data(struct wil6210_priv *wil,
+				 unsigned int ch_idx, unsigned char *ch_buf,
+				 unsigned char *brd_data_start)
+{
+	struct wil_brd_ch_sections *brd_ch_sections;
+	struct wil_brd_ch_data *brd_ch_data;
+	int offset, bytes_to_copy;
+	int free_space, ch_num;
+
+	bytes_to_copy = wil_brd_channel_section_data_len(wil, ch_idx);
+
+	free_space = wil->brd_sections.ch_buf_alloc_size[ch_idx] -
+			wil->brd_sections.ch_buf_size[ch_idx];
+
+	if (free_space < bytes_to_copy) {
+		wil_err_fw(wil, "Unable to copy channel section data\n");
+		return -EINVAL;
+	}
+
+	ch_num = wil_brd_ch_idx_to_ch_num[ch_idx];
+
+	brd_ch_sections = &wil->brd_sections.ch_sections[ch_idx];
+	brd_ch_data = &wil->brd_sections.ch_data[ch_idx];
+
+	/* Copy TSSI Section Data */
+	offset = brd_ch_sections->tssi_ptr;
+	if (!wil_brd_is_channel_subsection_valid(&brd_data_start[offset])) {
+		wil_err_fw(wil, "ch%d tssi sector section validity failed\n",
+			   ch_num);
+		return -EINVAL;
+	}
+
+	brd_ch_data->tssi_data_len =
+			(brd_ch_sections->tssi_lines * WIL_BRD_BYTES_PER_LINE);
+	memcpy(ch_buf, (void *)&brd_data_start[offset],
+	       brd_ch_data->tssi_data_len);
+	wil_brd_debug_print_ch_data(wil, ch_num, ch_buf, offset,
+				    brd_ch_data->tssi_data_len, "tssi sectors");
+	brd_ch_data->tssi_data = ch_buf;
+	ch_buf += brd_ch_data->tssi_data_len;
+
+	/* Copy Rx Section Data */
+	offset = brd_ch_sections->rx_ptr;
+	if (!wil_brd_is_channel_subsection_valid(&brd_data_start[offset])) {
+		wil_err_fw(wil, "ch%d rx sector section validity failed\n",
+			   ch_num);
+		return -EINVAL;
+	}
+	brd_ch_data->rx_data_len =
+			(brd_ch_sections->rx_lines * WIL_BRD_BYTES_PER_LINE);
+	memcpy(ch_buf, (void *)&brd_data_start[offset],
+	       brd_ch_data->rx_data_len);
+	wil_brd_debug_print_ch_data(wil, ch_num, ch_buf, offset,
+				    brd_ch_data->rx_data_len, "rx sectors");
+	brd_ch_data->rx_data = ch_buf;
+	ch_buf += brd_ch_data->rx_data_len;
+
+	/* Copy Tx Section Data */
+	offset = brd_ch_sections->tx_ptr;
+	if (!wil_brd_is_channel_subsection_valid(&brd_data_start[offset])) {
+		wil_err_fw(wil, "ch%d tx sector section validity failed\n",
+			   ch_num);
+		return -EINVAL;
+	}
+	brd_ch_data->tx_data_len =
+			(brd_ch_sections->tx_lines * WIL_BRD_BYTES_PER_LINE);
+	memcpy(ch_buf, (void *)&brd_data_start[offset],
+	       brd_ch_data->tx_data_len);
+	wil_brd_debug_print_ch_data(wil, ch_num, ch_buf, offset,
+				    brd_ch_data->tx_data_len, "tx sectors");
+	brd_ch_data->tx_data = ch_buf;
+	ch_buf += brd_ch_data->tx_data_len;
+
+	/* Copy RF Section Data */
+	offset = brd_ch_sections->rf_ptr;
+	if (!wil_brd_is_channel_subsection_valid(&brd_data_start[offset])) {
+		wil_err_fw(wil, "ch%d rf sector section validity failed\n",
+			   ch_num);
+		return -EINVAL;
+	}
+	brd_ch_data->rf_data_len =
+			 (brd_ch_sections->rf_lines * WIL_BRD_BYTES_PER_LINE);
+	memcpy(ch_buf, (void *)&brd_data_start[offset],
+	       brd_ch_data->rf_data_len);
+	wil_brd_debug_print_ch_data(wil, ch_num, ch_buf, offset,
+				    brd_ch_data->rf_data_len, "rf config");
+	brd_ch_data->rf_data = ch_buf;
+	ch_buf += brd_ch_data->rf_data_len;
+
+	wil->brd_sections.ch_buf_size[ch_idx] += bytes_to_copy;
+	return 0;
+}
+
+/*
+ * wil_brd_copy_parameters_section_data() - copies channel parameters
+ * section data to channel buffer
+ *
+ * @wil: pointer to wil private data
+ * @ch_idx: channel idx
+ * @ch_buf: pointer to channel buffer for copying parameter section data
+ * @brd_data_start: pointer to start of brd data
+ *
+ * Return: 0 on success, else error value on failure
+ */
+static int
+wil_brd_copy_parameters_section_data(struct wil6210_priv *wil,
+				     unsigned int ch_idx, unsigned char *ch_buf,
+				     unsigned char *brd_data_start)
+{
+	struct wil_brd_hdr_data *brd_hdr_data = &wil->brd_sections.hdr_data;
+	struct wil_brd_hdr_sections *brd_hdr_sections =
+						&wil->brd_sections.hdr_section;
+	unsigned int offset;
+	int free_space;
+
+	free_space = wil->brd_sections.ch_buf_alloc_size[ch_idx] -
+			wil->brd_sections.ch_buf_size[ch_idx];
+
+	if (free_space < brd_hdr_data->params_data_len) {
+		wil_err_fw(wil, "Unable to copy brd parameters section data\n");
+		return -EINVAL;
+	}
+
+	offset = brd_hdr_sections->params_ptr;
+	memcpy(ch_buf, (void *)&brd_data_start[offset],
+	       brd_hdr_data->params_data_len);
+
+	brd_hdr_data->params_data = ch_buf;
+
+	wil->brd_sections.ch_buf_size[ch_idx] += brd_hdr_data->params_data_len;
+
+	return 0;
+}
+
+/*
+ * wil_brd_copy_common_rf_section_data() - copies channel common
+ * rf section data to channel buffer
+ *
+ * @wil: pointer to wil private data
+ * @ch_idx: channel idx
+ * @ch_buf: pointer to channel buffer for copying common rf section data
+ * @brd_data_start: pointer to start of brd data
+ *
+ * Return: 0 on success, else error value on failure
+ */
+static int
+wil_brd_copy_common_rf_section_data(struct wil6210_priv *wil,
+				    unsigned int ch_idx, unsigned char *ch_buf,
+				    unsigned char *brd_data_start)
+{
+	struct wil_brd_hdr_data *brd_hdr_data = &wil->brd_sections.hdr_data;
+	struct wil_brd_hdr_sections *brd_hdr_sections =
+						&wil->brd_sections.hdr_section;
+	unsigned int offset;
+	int free_space;
+
+	free_space = wil->brd_sections.ch_buf_alloc_size[ch_idx] -
+			wil->brd_sections.ch_buf_size[ch_idx];
+
+	if (free_space < brd_hdr_data->crf_data_len) {
+		wil_err_fw(wil, "Unable to copy crf section data\n");
+		return -EINVAL;
+	}
+
+	offset = brd_hdr_sections->crf_ptr;
+	memcpy(ch_buf, (void *)&brd_data_start[offset],
+	       brd_hdr_data->crf_data_len);
+
+	brd_hdr_data->crf_data = ch_buf;
+	wil->brd_sections.ch_buf_size[ch_idx] += brd_hdr_data->crf_data_len;
+
+	return 0;
+}
+
+/*
+ * wil_brd_all_hdr_section_data_len() - calculates length of brd header sections
+ * of a channel
+ *
+ * @wil: pointer to wil private data
+ * @ch_idx: channel idx
+ *
+ * Return: length of brd header sections of given channel
+ */
+static int
+wil_brd_all_hdr_section_data_len(struct wil6210_priv *wil, unsigned int ch_idx)
+{
+	struct wil_brd_hdr_sections *brd_hdr_sections =
+					&wil->brd_sections.hdr_section;
+	struct wil_brd_ch_sections *brd_ch_sections =
+					&wil->brd_sections.ch_sections[ch_idx];
+	int len;
+
+	/* BRD File format version */
+	len = sizeof(brd_hdr_sections->file_format_version);
+
+	/* Common RF Lines */
+	len += sizeof(brd_hdr_sections->crf_lines);
+
+	/* Parameters Section Lines */
+	len += sizeof(brd_hdr_sections->params_lines);
+
+	/* Channel TSSI Sector Lines */
+	len += sizeof(brd_ch_sections->tssi_lines);
+
+	/* Channel Rx Sector Lines */
+	len += sizeof(brd_ch_sections->rx_lines);
+
+	/* Channel Tx Sector Lines */
+	len += sizeof(brd_ch_sections->tx_lines);
+
+	/* Channel RF Config Lines */
+	len += sizeof(brd_ch_sections->rf_lines);
+
+	return len;
+}
+
+/*
+ * wil_brd_copy_all_hdr_section_data() - copies all brd header section data
+ * into channel's buffer
+ *
+ * @wil: pointer to wil private data
+ * @ch_idx: channel idx
+ * @ch_buf: pointer to channel buffer for copying brd header section data
+ *
+ * Return: 0 on success else returns a error
+ */
+static int
+wil_brd_copy_all_hdr_section_data(struct wil6210_priv *wil, unsigned int ch_idx,
+				  unsigned char *ch_buf)
+{
+	struct wil_brd_hdr_sections *brd_hdr_sections =
+					&wil->brd_sections.hdr_section;
+	struct wil_brd_ch_sections *brd_ch_sections =
+					&wil->brd_sections.ch_sections[ch_idx];
+	int free_space, len, offset, dest_len;
+
+	free_space = wil->brd_sections.ch_buf_alloc_size[ch_idx] -
+				wil->brd_sections.ch_buf_size[ch_idx];
+
+	dest_len = wil_brd_all_hdr_section_data_len(wil, ch_idx);
+
+	if (free_space < dest_len) {
+		wil_err_fw(wil, "Unable to copy brd header section data\n");
+			return -EINVAL;
+	}
+
+	offset = 0;
+	/* Copy BRD File format version */
+	len = sizeof(brd_hdr_sections->file_format_version);
+	memcpy(ch_buf + offset, &brd_hdr_sections->file_format_version, len);
+	offset += len;
+
+	/* Copy Common RF Lines */
+	len = sizeof(brd_hdr_sections->crf_lines);
+	memcpy(ch_buf + offset, &brd_hdr_sections->crf_lines, len);
+	offset += len;
+
+	/* Copy Parameters Section Lines */
+	len = sizeof(brd_hdr_sections->params_lines);
+	memcpy(ch_buf + offset, &brd_hdr_sections->params_lines, len);
+	offset += len;
+
+	/* Copy Channel TSSI Lines */
+	len = sizeof(brd_ch_sections->tssi_lines);
+	memcpy(ch_buf + offset, &brd_ch_sections->tssi_lines, len);
+	offset += len;
+
+	/* Copy Channel Rx Sector Lines */
+	len = sizeof(brd_ch_sections->rx_lines);
+	memcpy(ch_buf + offset, &brd_ch_sections->rx_lines, len);
+	offset += len;
+
+	/* Copy Channel Tx Sector Lines */
+	len = sizeof(brd_ch_sections->tx_lines);
+	memcpy(ch_buf + offset, &brd_ch_sections->tx_lines, len);
+	offset += len;
+
+	/* Copy Channel RF Config Lines */
+	len = sizeof(brd_ch_sections->rf_lines);
+	memcpy(ch_buf + offset, &brd_ch_sections->rf_lines, len);
+	offset += len;
+
+	wil->brd_sections.ch_buf_size[ch_idx] += offset;
+	return 0;
+}
+
+/*
+ * wil_brd_valid_file_format_version() - Checks if given brd file
+ * format version is a valid one
+ *
+ * @version: brd file format version to be checked
+ *
+ * Return: true if given brd file format version is a valid one,
+ * else returns false
+ */
+static bool wil_brd_valid_file_format_version(unsigned int version)
+{
+	const unsigned int wil_brd_verified_board_file_format_versions[] =
+					{ 0x30000000, 0x40000000, 0x50000000 };
+	int idx, arr_size;
+
+	arr_size = sizeof(wil_brd_verified_board_file_format_versions);
+
+	for (idx = 0; idx < arr_size; idx++) {
+		if (wil_brd_verified_board_file_format_versions[idx] == version)
+			return true;
+	}
+	return false;
+}
+
+/*
+ * wil_brd_validate_hdr_sections() - Validates brd data header sections
+ * inside brd data
+ *
+ * @wil: pointer to wil private data
+ * @brd_data: pointer to brd record data
+ * @size: size of brd record data
+ *
+ * Return: 0 if brd header sections are valid else returns a error
+ */
+static int
+wil_brd_validate_hdr_sections(struct wil6210_priv *wil,
+			      unsigned char *brd_data, int size)
+{
+	struct wil_brd_hdr_sections *brd_hdr_sections;
+
+	if (size < (sizeof(struct wil_brd_hdr_sections))) {
+		wil_err_fw(wil, "Invalid Brd hdr sections size %d\n", size);
+		return -EINVAL;
+	}
+
+	brd_hdr_sections = (struct wil_brd_hdr_sections *)brd_data;
+
+	if (brd_hdr_sections->legacy_fw_base_addr !=
+	    WIL_BRD_LEGACY_FW_BASE_ADDR) {
+		wil_dbg_fw(wil, "Check legacy fw base addr 0x%x expected 0x%x\n",
+			   brd_hdr_sections->legacy_fw_base_addr,
+			   WIL_BRD_LEGACY_FW_BASE_ADDR);
+		/* lets not return error here since fw doesn't use this field */
+	}
+
+	if (brd_hdr_sections->file_format_pattern !=
+	    WIL_BRD_FILE_FORMAT_PATTERN) {
+		wil_err_fw(wil, "Invalid brd file format pattern 0x%x expected 0x%x\n",
+			   brd_hdr_sections->file_format_pattern,
+			   WIL_BRD_FILE_FORMAT_PATTERN);
+		return -EINVAL;
+	}
+
+	if (!wil_brd_valid_file_format_version(brd_hdr_sections->file_format_version)) {
+		wil_err_fw(wil, "Invalid Brd file format version 0x%x\n",
+			   brd_hdr_sections->file_format_version);
+		return -EINVAL;
+	}
+	return 0;
+}
+
+/*
+ * wil_brd_alloc_channels_data() - Allocates memory to store brd data of
+ * all channels
+ *
+ * @wil: pointer to wil private data
+ * @size: size of memory to be allocated
+ *
+ * Return: 0 on success or error value on failure
+ */
+static int wil_brd_alloc_channels_data(struct wil6210_priv *wil, int size)
+{
+	int ch_idx;
+
+	for (ch_idx = 0; ch_idx < WIL_BRD_NUM_CHANNELS; ch_idx++) {
+		wil->brd_sections.ch_buf[ch_idx] = kmalloc(size, GFP_KERNEL);
+		if (!wil->brd_sections.ch_buf[ch_idx])
+			goto err_free_mem;
+
+		wil->brd_sections.ch_buf_alloc_size[ch_idx] = size;
+		wil->brd_sections.ch_buf_size[ch_idx] = 0;
+	}
+	return 0;
+err_free_mem:
+	wil_brd_free_channel_data(wil, ch_idx);
+	return -ENOMEM;
+}
+
+/*
+ * wil_brd_parse_record_data() - Parses the brd record data, and stores the
+ * channel specific brd data
+ *
+ * @wil: pointer to wil private data
+ * @brd_data: pointer to brd record data
+ * @size: size of brd record data
+ * @fw_mem_max_size: max size of brd data per channel fw can accommodate
+ *
+ * Return: 0 on success or error value on failure
+ */
+static int
+wil_brd_parse_record_data(struct wil6210_priv *wil, unsigned char *brd_data,
+			  int size, int fw_mem_max_size)
+{
+	struct wil_brd_hdr_sections *brd_hdr_sections;
+	struct wil_brd_ch_sections *brd_ch_sections;
+	struct wil_brd_hdr_data *brd_hdr_data;
+	unsigned char *brd_data_start;
+	unsigned int offset;
+	unsigned char *ch_buf[WIL_BRD_NUM_CHANNELS];
+	int ch_idx, ch_num, brd_hdr_sections_size;
+	unsigned char *brd_ch_sections_data;
+
+	if (wil_brd_validate_hdr_sections(wil, brd_data, size) < 0)
+		return -EINVAL;
+
+	if (wil_brd_alloc_channels_data(wil, fw_mem_max_size) < 0)
+		return -ENOMEM;
+
+	/* Copy BRD header sections data */
+	brd_hdr_sections = &wil->brd_sections.hdr_section;
+	brd_hdr_sections_size = sizeof(struct wil_brd_hdr_sections);
+	memcpy(brd_hdr_sections, brd_data, brd_hdr_sections_size);
+
+	size -= brd_hdr_sections_size;
+
+	brd_hdr_data = &wil->brd_sections.hdr_data;
+	brd_hdr_data->crf_data_len =
+			(brd_hdr_sections->crf_lines * WIL_BRD_BYTES_PER_LINE);
+	brd_hdr_data->params_data_len =
+			(brd_hdr_sections->params_lines * WIL_BRD_BYTES_PER_LINE);
+
+	/* Store BRD buffer data start ptr, offset from where data to be copied
+	 * to firmware
+	 * BRD buffer data to be passed to FW starts from offset common_rf_ptr,
+	 * hence skip file_format_pattern and file_format_version
+	 */
+	brd_data_start = brd_data + sizeof(brd_hdr_sections->legacy_fw_base_addr) +
+			 sizeof(brd_hdr_sections->file_format_pattern) +
+			 sizeof(brd_hdr_sections->file_format_version);
+
+	/* Copy channel sections details */
+	brd_ch_sections_data = brd_data + (sizeof(struct wil_brd_hdr_sections));
+	for (ch_idx = 0; ch_idx < WIL_BRD_NUM_CHANNELS; ch_idx++) {
+		brd_ch_sections = &wil->brd_sections.ch_sections[ch_idx];
+		memcpy(brd_ch_sections, brd_ch_sections_data,
+		       sizeof(struct wil_brd_ch_sections));
+		brd_ch_sections_data += sizeof(struct wil_brd_ch_sections);
+	}
+
+	/* Copy BRD header sections data into channel buffer */
+	for (ch_idx = 0; ch_idx < WIL_BRD_NUM_CHANNELS; ch_idx++) {
+		ch_buf[ch_idx] = wil->brd_sections.ch_buf[ch_idx];
+		if (wil_brd_copy_all_hdr_section_data(wil, ch_idx, ch_buf[ch_idx]))
+			return -EINVAL;
+		ch_buf[ch_idx] += wil_brd_all_hdr_section_data_len(wil, ch_idx);
+	}
+
+	/* Copy Common RF section data into channel buffer */
+	for (ch_idx = 0; ch_idx < WIL_BRD_NUM_CHANNELS; ch_idx++) {
+		if (wil_brd_copy_common_rf_section_data(wil, ch_idx, ch_buf[ch_idx],
+							brd_data_start))
+			return -EINVAL;
+		ch_buf[ch_idx] += brd_hdr_data->crf_data_len;
+	}
+
+	/* Copy Parameters section data into channel buffer */
+	for (ch_idx = 0; ch_idx < WIL_BRD_NUM_CHANNELS; ch_idx++) {
+		if (wil_brd_copy_parameters_section_data(wil, ch_idx, ch_buf[ch_idx],
+							 brd_data_start))
+			return -EINVAL;
+		ch_buf[ch_idx] += brd_hdr_data->params_data_len;
+	}
+
+	/* Copy channels TSSI/Rx/Tx/RF config data into channel buffer */
+	for (ch_idx = 0; ch_idx < WIL_BRD_NUM_CHANNELS; ch_idx++) {
+		if (wil_brd_copy_channel_config_data(wil, ch_idx, ch_buf[ch_idx],
+						     brd_data_start))
+			return -EINVAL;
+
+		ch_num = wil_brd_ch_idx_to_ch_num[ch_idx];
+
+		if (wil->brd_sections.ch_buf_size[ch_idx] > fw_mem_max_size) {
+			wil_err_fw(wil,
+				   "Error ch%d total brd data size %d > fw mem size %d\n",
+				   ch_num, wil->brd_sections.ch_buf_size[ch_idx],
+				   fw_mem_max_size);
+			return -EINVAL;
+		}
+
+		wil_dbg_fw(wil,
+			   "ch%d total brd data size %d fw memory size %d\n",
+			   ch_num, wil->brd_sections.ch_buf_size[ch_idx],
+			   fw_mem_max_size);
+	}
+	wil_brd_debug_print_hdr_sections(wil);
+	return 0;
 }
 
 /**
@@ -723,6 +1422,13 @@ static int wil_brd_process(struct wil6210_priv *wil, const void *data,
 	size_t s, hdr_sz = 0;
 	u16 type;
 	int i = 0;
+
+	if (wil->dynamic_brd_loading && wil->num_of_brd_entries > 1) {
+		wil_err_fw(wil,
+			   "Dynamic Brd loading not supported for %d brd entries\n",
+			   wil->num_of_brd_entries);
+		return -EINVAL;
+	}
 
 	/* Assuming the board file includes only one file header
 	 * and one or several data records.
@@ -751,8 +1457,10 @@ static int wil_brd_process(struct wil6210_priv *wil, const void *data,
 		hdr_sz = le32_to_cpu(hdr->size);
 		s = sizeof(*hdr) + hdr_sz;
 		if (wil->brd_info[i].file_max_size &&
-		    hdr_sz > wil->brd_info[i].file_max_size)
+		    hdr_sz > wil->brd_info[i].file_max_size &&
+		    !wil->dynamic_brd_loading) {
 			return -EINVAL;
+		}
 		if (sizeof(*hdr) + hdr_sz > size)
 			return -EINVAL;
 		if (hdr_sz % 4) {
@@ -772,15 +1480,38 @@ static int wil_brd_process(struct wil6210_priv *wil, const void *data,
 			return -EINVAL;
 		}
 
-		wil_dbg_fw(wil,
-			   "using info from fw file for record %d: addr[0x%08x], max size %d\n",
-			   i, wil->brd_info[i].file_addr,
-			   wil->brd_info[i].file_max_size);
+		if (wil->dynamic_brd_loading) {
+			rc = wil_brd_parse_record_data(wil,
+						       (unsigned char *)&hdr[1],
+							hdr_sz,
+							wil->brd_info[i].file_max_size);
+			if (rc) {
+				wil_err_fw(wil, "Failure in parsing brd file\n");
+				return rc;
+			}
 
-		rc = __fw_handle_data(wil, &hdr[1], hdr_sz,
-				      cpu_to_le32(wil->brd_info[i].file_addr));
-		if (rc)
-			return rc;
+			/* By default firmware expects channel-2 brd data,
+			 * copy channel-2 brd data to firmware
+			 */
+			rc = __copy_data_to_fw(wil, wil->brd_sections.ch_buf[1],
+					       wil->brd_sections.ch_buf_size[1],
+					       cpu_to_le32(wil->brd_info[i].file_addr));
+			if (rc)
+				return rc;
+
+			wil_info(wil, "Copied ch2 brd data %d bytes to fw\n",
+				 wil->brd_sections.ch_buf_size[1]);
+		} else {
+			wil_dbg_fw(wil,
+				   "using info from fw file for record %d: addr[0x%08x], max size %d\n",
+				   i, wil->brd_info[i].file_addr,
+				   wil->brd_info[i].file_max_size);
+			rc = __fw_handle_data(wil, &hdr[1], hdr_sz,
+					      cpu_to_le32(wil->brd_info[i].file_addr));
+
+			if (rc)
+				return rc;
+		}
 	}
 
 	if (size) {

@@ -213,4 +213,25 @@ struct wil_fw_record_gateway_data4 { /* type == wil_fw_type_gateway_data4 */
 	struct wil_fw_data_gw4 data[0]; /* total size [data_size], see above */
 } __packed;
 
+#ifdef WIL_DYNAMIC_BRD_DEBUG
+void
+wil_brd_debug_print_hdr_sections(struct wil6210_priv *wil);
+void
+wil_brd_debug_print_ch_data(struct wil6210_priv *wil, int ch_num,
+			    unsigned char *ch_buf, int offset, int end,
+			    const unsigned char *str);
+#else
+static inline void
+wil_brd_debug_print_hdr_sections(struct wil6210_priv *wil)
+{
+}
+
+static inline void
+wil_brd_debug_print_ch_data(struct wil6210_priv *wil, int ch_num,
+			    unsigned char *ch_buf, int offset, int end,
+			    const unsigned char *str)
+{
+}
+#endif /* WIL_DYNAMIC_BRD_DEBUG */
+
 #endif /* __WIL_FW_H__ */
