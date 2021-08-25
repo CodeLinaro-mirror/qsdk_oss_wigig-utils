@@ -1751,10 +1751,12 @@ int wmi_resume(struct wil6210_priv *wil);
 int wmi_suspend(struct wil6210_priv *wil);
 bool wil_is_tx_idle(struct wil6210_priv *wil);
 
+void wil_clear_fw_log_addr(struct wil6210_priv *wil);
+
 int wil_fw_copy_crash_dump(struct wil6210_priv *wil);
 
 int wil_fw_print_dump_logs(struct wil6210_priv *wil, char *fw_core_dump_path,
-	bool only_logs);
+			   bool only_logs);
 void wil_fw_log_polling_init(struct wil6210_priv *wil);
 int wil_fw_log_start_poll_worker(struct wil6210_priv *wil);
 void wil_fw_log_stop_poll_worker(struct wil6210_priv *wil);

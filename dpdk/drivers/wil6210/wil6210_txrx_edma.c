@@ -832,7 +832,7 @@ static int wil_check_amsdu(struct wil6210_priv *wil, void *msg, int cid,
 	case NL80211_IFTYPE_STATION:
 	case NL80211_IFTYPE_P2P_CLIENT:
 		/* check if the MSDU (a sub-frame of AMSDU) is multicast */
-		if (is_multicast_ether_addr(da))
+		if (is_multicast_ether_addr((const struct ether_addr *)da))
 			return 0;
 
 		/* check if the current AMSDU (MPDU) frame is a multicast.

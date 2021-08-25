@@ -1332,7 +1332,7 @@ static int nl60g_cmd_handler(struct nl_msg *msg, void *arg)
 	}
 
 	if (nla_parse_nested(tb2, QCA_WLAN_VENDOR_ATTR_MAX,
-	    tb[NL80211_ATTR_VENDOR_DATA], nl60g_policy)) {
+	    tb[NL80211_ATTR_VENDOR_DATA], (struct nla_policy *)nl60g_policy)) {
 		wil_err(wil, "fail to parse vendor data\n");
 		rc = -NLE_INVAL;
 		goto out;

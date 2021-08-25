@@ -166,7 +166,6 @@ uint16_t wil6210_burst_rx(void *q, struct rte_mbuf **bufs, uint16_t nb_bufs);
 uint16_t wil6210_burst_tx(void *q, struct rte_mbuf **bufs, uint16_t nb_bufs);
 int wil6210_tx_feedback(void *q, uint32_t *avail, uint32_t *pending,
 			uint32_t nb_peers);
-int wil6210_tx_get_pipe_size(void *q, uint16_t *size, uint32_t nb_peers);
 
 int wil6210_xstats_config(struct rte_eth_dev *dev, uint32_t flags);
 
@@ -206,10 +205,13 @@ wil6210_burst_tx(void *q, struct rte_mbuf **bufs, uint16_t nb_bufs)
  * For each possible peer, reports the size of the TX ring.
  */
 int
-wil6210_tx_get_pipe_size(void *q, uint16_t *size,
-		    uint32_t nb_peers)
+wil6210_tx_get_pipe_size(void *q, uint32_t *pipe_size, uint32_t nb_peers)
 {
 	struct pmd_internals *internals = q;
+	/* The original prototype defined pipe_size as 32 bit array but
+	 * the actually filled DPDK array is 16 bits
+	 */
+	uint16_t *size = (uint16_t *)pipe_size;
 	if (unlikely(q == NULL || size == NULL
 			|| nb_peers > ARRAY_SIZE(internals->tx_ethdev_queues)))
 		return -EINVAL;

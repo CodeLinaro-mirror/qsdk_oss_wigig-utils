@@ -4742,7 +4742,7 @@ wmi_pmc_ext_command(struct wil6210_priv *wil, u64 mem_base, u16 ring_size,
 	cmd.host_memory_info.payload_size_bytes = cpu_to_le16(payload_size);
 
 	wil_dbg_wmi(wil,
-		    "send WMI_PMC_EXT_CMDID. mem_base=0x%llx ring_size=%d payload_size=%d op=%d\n",
+		    "send WMI_PMC_EXT_CMDID. mem_base=0x%lx ring_size=%d payload_size=%d op=%d\n",
 		    mem_base, ring_size, payload_size, op);
 
 	rc = wmi_call(wil, WMI_PMC_EXT_CMDID, vif->mid, &cmd,
