@@ -254,6 +254,8 @@ struct RGF_ICR {
 #define RGF_USER_XPM_IFC_RD_TIME10	(0x880d10)
 #define RGF_USER_XPM_RD_DOUT_SAMPLE_TIME (0x880d64)
 
+#define RGF_DMA_RX_VRING_HEAD_4_RD	(0x8814d8)
+
 #define RGF_DMA_EP_TX_ICR		(0x881bb4) /* struct RGF_ICR */
 	#define BIT_DMA_EP_TX_ICR_TX_DONE	BIT(0)
 	#define BIT_DMA_EP_TX_ICR_TX_DONE_N(n)	BIT(n+1) /* n = [0..23] */
@@ -553,6 +555,15 @@ struct wil_desc_ring_rx_swtail { /* relevant for enhanced DMA only */
 	dma_addr_t pa;
 };
 
+struct wil_release_buffers_ring_info { /* relevant for enhanced DMA only */
+	/* stores the swhead when the release buffers started */
+	u32 swhead;
+	/* the last index of descriptor that has its buffer released */
+	u32 swtail;
+	/* number of buffers that was released */
+	u32 reclaimed_buffers;
+};
+
 /**
  * A general ring structure, used for RX and TX.
  * In legacy DMA it represents the vring,
@@ -568,6 +579,7 @@ struct wil_ring {
 	struct wil_ctx *ctx; /* ctx[size] - software context */
 	struct wil_desc_ring_rx_swtail edma_rx_swtail;
 	bool is_rx;
+	struct wil_release_buffers_ring_info rb_info;
 };
 
 /**
@@ -592,6 +604,7 @@ struct wil_status_ring {
 	size_t elem_size; /* status element size in bytes */
 	u32 swhead;
 	u32 hwtail; /* write here to inform hw */
+	u32 rb_swhead; /* release buffers sw head */
 	bool is_rx;
 	u8 desc_rdy_pol; /* Expected descriptor ready bit polarity */
 	struct wil_ring_rx_data rx_data;
@@ -1666,5 +1679,9 @@ void wil_sta_info_amsdu_init(struct wil_sta_info *sta);
 
 u16 wil_skb_priorty_to_queue(struct wil6210_priv *wil,
 			     struct sk_buff *skb);
+
+int wmi_send_release_rx_buffers_done(struct wil6210_priv *wil);
+int wil_rx_release_buffers_edma_start(struct wil6210_priv *wil);
+int wil_rx_release_buffers_edma_done(struct wil6210_priv *wil);
 
 #endif /* __WIL6210_H__ */

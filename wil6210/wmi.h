@@ -186,6 +186,7 @@ enum wmi_command_id {
 	 * WMI_SW_TX_REQ_EXT_CMDID
 	 */
 	WMI_SW_TX_REQ_EXT_CMDID				= 0x82C,
+	WMI_RELEASE_RX_BUFFERS_DONE_CMDID		= 0x82D,
 	WMI_MLME_PUSH_CMDID				= 0x835,
 	WMI_BEAMFORMING_MGMT_CMDID			= 0x836,
 	WMI_BF_TXSS_MGMT_CMDID				= 0x837,
@@ -870,6 +871,11 @@ struct wmi_sw_tx_req_ext_cmd {
 	u8 channel;
 	u8 reserved[5];
 	u8 payload[0];
+} __packed;
+
+/* WMI_RELEASE_RX_BUFFERS_DONE_CMDID */
+struct wmi_release_rx_buffers_done_cmd {
+	__le32 reserved;
 } __packed;
 
 /* WMI_VRING_SWITCH_TIMING_CONFIG_CMDID */
@@ -2051,6 +2057,7 @@ enum wmi_event_id {
 	 * WMI_SW_TX_REQ_EXT_CMDID
 	 */
 	WMI_SW_TX_COMPLETE_EVENTID			= 0x182B,
+	WMI_RELEASE_RX_BUFFERS_EVENTID			= 0x182D,
 	WMI_BEAMFORMING_MGMT_DONE_EVENTID		= 0x1836,
 	WMI_BF_TXSS_MGMT_DONE_EVENTID			= 0x1837,
 	WMI_BF_RXSS_MGMT_DONE_EVENTID			= 0x1839,
@@ -2755,6 +2762,18 @@ enum wmi_sw_tx_status {
 struct wmi_sw_tx_complete_event {
 	/* enum wmi_sw_tx_status */
 	u8 status;
+	u8 reserved[3];
+} __packed;
+
+enum wmi_release_buffers_action {
+	WMI_RELEASE_BUFFERS_START	= 0x00,
+	WMI_RELEASE_BUFFERS_END		= 0x01,
+};
+
+/* WMI_RELEASE_RX_BUFFERS_EVENTID */
+struct wmi_release_rx_buffers_event {
+	/* enum wmi_release_buffers_action - start=0 or end=1 */
+	u8 action;
 	u8 reserved[3];
 } __packed;
 

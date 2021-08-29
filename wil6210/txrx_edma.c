@@ -293,6 +293,201 @@ static int wil_rx_refill_edma(struct wil6210_priv *wil)
 	return rc;
 }
 
+static int wil_rx_edma_refill_xr(struct wil6210_priv *wil)
+{
+	struct wil_ring *ring = &wil->ring_rx;
+	u32 index, refilled_buffers = 0;
+	int rc = 0;
+
+	/* check for valid release buffers head and tail */
+	if (ring->rb_info.swhead == ring->size ||
+	    ring->rb_info.swtail == ring->size) {
+		wil_err(wil, "Invalid XR head and tail, can not refill buffers\n");
+		return -EINVAL;
+	}
+
+	/* refill packets from tail to head */
+	wil_dbg_txrx(wil, "refill buffers from swtail %d until swhead %d\n",
+		     ring->rb_info.swtail, ring->rb_info.swhead);
+
+	for (index = ring->rb_info.swtail;
+	     wil_ring_next_index(index, ring->size) != ring->rb_info.swhead;
+	     index = wil_ring_next_index(index, ring->size)) {
+		rc = wil_ring_alloc_skb_edma(wil, ring, index);
+		if (unlikely(rc)) {
+			if (rc == -EAGAIN)
+				wil_err_ratelimited(wil,
+						    "No free buffer ID found\n");
+			else
+				wil_err_ratelimited(wil,
+						    "Error %d in refill desc[%d]\n",
+						    rc, index);
+			break;
+		}
+		refilled_buffers++;
+	}
+
+	if (ring->rb_info.reclaimed_buffers != refilled_buffers) {
+		wil_err(wil, "Error: reclaimed_buffers = %d, refilled buffers = %d",
+			ring->rb_info.reclaimed_buffers, refilled_buffers);
+		rc = -EINVAL;
+	}
+
+	/* make sure all writes to descriptors (shared memory) are done before
+	 * committing them to HW
+	 */
+	wmb();
+
+	/* Invalidate release buffers swhead and swtail - to not be used until
+	 * next release buffers starts
+	 */
+	ring->rb_info.swhead = ring->size;
+	ring->rb_info.swtail = ring->size;
+
+	return rc;
+}
+
+static int wil_rx_edma_release_buffers_xr(struct wil6210_priv *wil)
+{
+	struct wil_ring *ring = &wil->ring_rx;
+	struct device *dev = wil_to_dev(wil);
+	struct sk_buff *skb;
+	dma_addr_t pa;
+	unsigned int sz = wil->rx_buf_len;
+	struct wil_rx_enhanced_desc dd, *_d, *d = &dd;
+	u16 buff_id;
+	u32 index, head4read;
+	int rc = 0;
+	unsigned long start, data_comp_to;
+
+	if (ring->rb_info.swhead != ring->size ||
+	    ring->rb_info.swtail != ring->size) {
+		wil_err(wil,
+			"Last rx buffer reclaim was started and was not ended successfully. swhead %d and swtail %d\n",
+			ring->rb_info.swhead, ring->rb_info.swtail);
+		return -EINVAL;
+	}
+
+	/* Wait for completion of the pending RX packets */
+	start = jiffies;
+	data_comp_to = jiffies + msecs_to_jiffies(WIL_EDMA_RX_PACKET_IDLE_TO);
+	while (!wil->txrx_ops.is_rx_idle(wil)) {
+		if (time_after(jiffies, data_comp_to)) {
+			if (wil->txrx_ops.is_rx_idle(wil))
+				break;
+			wil_err(wil, "TO waiting for idle RX\n");
+			return -EINVAL;
+		}
+		wil_dbg_ratelimited(wil, "rx vring is not empty\n");
+		usleep_range(100, 150);
+	}
+
+	/* leave first head4read packets as the DMA already copied it to the
+	 * device
+	 */
+	head4read = wil_r(wil, RGF_DMA_RX_VRING_HEAD_4_RD);
+	if (head4read > WIL_EDMA_RX_HEAD_4_READ_MAX) {
+		wil_err(wil, "head4read is too big (%d), max expected (%d)\n",
+			head4read, WIL_EDMA_RX_HEAD_4_READ_MAX);
+		head4read = WIL_EDMA_RX_HEAD_4_READ_MAX;
+	}
+
+	ring->rb_info.swhead = ring->swhead;
+	ring->rb_info.swtail = (ring->swtail + head4read) % ring->size;
+	ring->rb_info.reclaimed_buffers = 0;
+
+	/* releasing packets from tail to head */
+	wil_dbg_txrx(wil,
+		     "release buffers from swtail %d until swhead %d, head4read %d\n",
+		     ring->rb_info.swtail, ring->rb_info.swhead, head4read);
+
+	for (index = ring->rb_info.swtail;
+	     wil_ring_next_index(index, ring->size) != ring->rb_info.swhead;
+	     index = wil_ring_next_index(index, ring->size)) {
+		_d = (struct wil_rx_enhanced_desc *)
+			&ring->va[index].rx.enhanced;
+		*d = *_d;
+
+		/* Extract the buffer ID from the RX descritpor that still not
+		 * used by HW
+		 */
+		buff_id = le16_to_cpu(d->mac.buff_id);
+
+		/* Set the buffer id to invalid - will be refilled at
+		 * rx buffers end
+		 */
+		wil_desc_set_addr_edma(&d->dma.addr, &d->dma.addr_high_high,
+				       0x0);
+		d->dma.length = cpu_to_le16(0x0);
+		d->mac.buff_id = cpu_to_le16(0x0);
+		*_d = *d;
+
+		if (unlikely(!wil_val_in_range(buff_id, 1,
+					       wil->rx_buff_mgmt.size))) {
+			wil_err(wil, "Corrupt buff_id=%d\n", buff_id);
+			rc = -EINVAL;
+			continue;
+		}
+
+		/* Extract the SKB from the rx_buff management array */
+		skb = wil->rx_buff_mgmt.buff_arr[buff_id].skb;
+		wil->rx_buff_mgmt.buff_arr[buff_id].skb = NULL;
+
+		/* Move the buffer from the active list to the free list */
+		list_move_tail(&wil->rx_buff_mgmt.buff_arr[buff_id].list,
+			       &wil->rx_buff_mgmt.free);
+
+		if (!skb) {
+			wil_err(wil,
+				"No Rx skb at buff_id %d at descriptor index %d\n",
+				buff_id, index);
+			rc = -ENOENT;
+			continue;
+		}
+
+		ring->rb_info.reclaimed_buffers++;
+		memcpy(&pa, skb->cb, sizeof(pa));
+		dma_unmap_single(dev, pa, sz, DMA_FROM_DEVICE);
+
+		/* release the skb so the system can re-use it for other
+		 * purposes
+		 */
+		kfree_skb(skb);
+	}
+
+	/* make sure all writes to descriptors (shared memory) are done before
+	 * committing them to HW
+	 */
+	wmb();
+
+	return rc;
+}
+
+int wil_rx_release_buffers_edma_start(struct wil6210_priv *wil)
+{
+	struct wil_status_ring *sring = &wil->srings[wil->rx_sring_idx];
+
+	sring->rb_swhead = sring->swhead;
+	return wil_rx_edma_release_buffers_xr(wil);
+}
+
+int wil_rx_release_buffers_edma_done(struct wil6210_priv *wil)
+{
+	struct wil_status_ring *sring = &wil->srings[wil->rx_sring_idx];
+	int rc = 0;
+
+	if (sring->rb_swhead != sring->swhead) {
+		wil_err(wil, "Rx packet received while system is in PS. current swhead %d, release buffers started swhead %d\n",
+			sring->swhead, sring->rb_swhead);
+		rc = -EINVAL;
+	}
+
+	rc |= wil_rx_edma_refill_xr(wil);
+	rc |= wmi_send_release_rx_buffers_done(wil);
+
+	return rc;
+}
+
 static void wil_move_all_rx_buff_to_free_list(struct wil6210_priv *wil,
 					      struct wil_ring *ring)
 {
@@ -414,6 +609,8 @@ static int wil_ring_alloc_desc_ring(struct wil6210_priv *wil,
 
 	ring->swhead = 0;
 	ring->swtail = 0;
+	ring->rb_info.swhead = ring->size;
+	ring->rb_info.swtail = ring->size;
 
 	if (alloc_ctx) {
 		ring->ctx = kcalloc(ring->size, sizeof(ring->ctx[0]),

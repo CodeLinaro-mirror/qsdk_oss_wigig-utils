@@ -339,6 +339,18 @@ int wmi_read_hdr(struct wil6210_priv *wil, __le32 ptr,
 	return 0;
 }
 
+static const char *rx_buffer_action2name(enum wmi_release_buffers_action action)
+{
+	switch (action) {
+	case WMI_RELEASE_BUFFERS_START:
+		return "release_buffers_start";
+	case WMI_RELEASE_BUFFERS_END:
+		return "release_buffers_end";
+	default:
+		return "WMI_RELEASE_BUFFERS_UNKNOWN";
+	}
+}
+
 static const char *cmdid2name(u16 cmdid)
 {
 	switch (cmdid) {
@@ -498,6 +510,8 @@ static const char *cmdid2name(u16 cmdid)
 		return "WMI_RADAR_CONTROL_CMD";
 	case WMI_RADAR_PCI_CONTROL_CMDID:
 		return "WMI_RADAR_PCI_CONTROL_CMD";
+	case WMI_RELEASE_RX_BUFFERS_DONE_CMDID:
+		return "WMI_RELEASE_RX_BUFFERS_DONE_CMD";
 	default:
 		return "Untracked CMD";
 	}
@@ -662,6 +676,8 @@ static const char *eventid2name(u16 eventid)
 		return "WMI_RADAR_CONTROL_EVENT";
 	case WMI_RADAR_PCI_CONTROL_EVENTID:
 		return "WMI_RADAR_PCI_CONTROL_EVENT";
+	case WMI_RELEASE_RX_BUFFERS_EVENTID:
+		return "WMI_RELEASE_RX_BUFFERS_EVENT";
 	default:
 		return "Untracked EVENT";
 	}
@@ -1945,6 +1961,58 @@ fail:
 	wil6210_disconnect(vif, NULL, WLAN_REASON_PREV_AUTH_NOT_VALID);
 }
 
+int wmi_send_release_rx_buffers_done(struct wil6210_priv *wil)
+{
+	struct wil6210_vif *vif = ndev_to_vif(wil->main_ndev);
+	struct wmi_release_rx_buffers_done_cmd cmd = {0};
+
+	return wmi_send(wil, WMI_RELEASE_RX_BUFFERS_DONE_CMDID, vif->mid,
+			&cmd, sizeof(cmd));
+}
+
+/**
+ * Handle received event WMI_RELEASE_RX_BUFFERS_EVENTID
+ *
+ */
+static void wmi_evt_release_rx_buffers(struct wil6210_vif *vif, int id,
+				       void *d, int len)
+{
+	struct wil6210_priv *wil = vif_to_wil(vif);
+	struct wmi_release_rx_buffers_event *data = d;
+	int rc;
+
+	if (!wil->use_enhanced_dma_hw) {
+		wil_err(wil, "Rx release buffers is supported only in EDMA mode\n");
+		return;
+	}
+
+	if (len < sizeof(struct wmi_release_rx_buffers_event)) {
+		wil_err(wil, "unexpected data length %d\n", len);
+		return;
+	}
+
+	switch (data->action) {
+	case WMI_RELEASE_BUFFERS_START:
+		rc = wil_rx_release_buffers_edma_start(wil);
+		break;
+	case WMI_RELEASE_BUFFERS_END:
+		rc = wil_rx_release_buffers_edma_done(wil);
+		break;
+	default:
+		wil_err(wil, "Got event WMI_RELEASE_RX_BUFFERS_EVENTID with unknown action %d\n",
+			data->action);
+
+		return;
+	}
+
+	if (rc)
+		wil_err(wil, "XR %s failed\n",
+			rx_buffer_action2name(data->action));
+	else
+		wil_dbg_wmi(wil, "XR %s completed\n",
+			    rx_buffer_action2name(data->action));
+}
+
 /**
  * Some events are ignored for purpose; and need not be interpreted as
  * "unhandled events"
@@ -1986,6 +2054,7 @@ static const struct {
 	{WMI_FT_AUTH_STATUS_EVENTID,		wmi_evt_auth_status},
 	{WMI_FT_REASSOC_STATUS_EVENTID,		wmi_evt_reassoc_status},
 	{WMI_RADAR_CONFIG_SELECT_EVENTID,	wmi_evt_radar_config_select},
+	{WMI_RELEASE_RX_BUFFERS_EVENTID,	wmi_evt_release_rx_buffers},
 };
 
 /*

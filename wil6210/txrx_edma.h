@@ -74,6 +74,10 @@
 #define WIL_EDMA_DESC_TX_CFG_PSEUDO_HEADER_CALC_EN_POS 5
 #define WIL_EDMA_DESC_TX_CFG_PSEUDO_HEADER_CALC_EN_LEN 1
 
+/* completion timeout for RX reclaim buffers (units - msec) */
+#define WIL_EDMA_RX_PACKET_IDLE_TO 2
+#define WIL_EDMA_RX_HEAD_4_READ_MAX 128
+
 /* Enhanced Rx descriptor - MAC part
  * [dword 0] : Reserved
  * [dword 1] : Reserved
@@ -582,6 +586,11 @@ static inline u8 wil_tx_status_get_mcs(struct wil_ring_tx_status *msg)
 static inline u32 wil_ring_next_head(struct wil_ring *ring)
 {
 	return (ring->swhead + 1) % ring->size;
+}
+
+static inline u32 wil_ring_next_index(u32 index, u16 size)
+{
+	return (index + 1) % size;
 }
 
 static inline void wil_desc_set_addr_edma(struct wil_ring_dma_addr *addr,
