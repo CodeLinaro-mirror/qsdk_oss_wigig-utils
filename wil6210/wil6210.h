@@ -971,6 +971,104 @@ struct wil_brd_info {
 	u32 file_max_size;
 };
 
+#define WIL_BRD_LEGACY_FW_BASE_ADDR 0x00a2f800
+#define WIL_BRD_FILE_FORMAT_PATTERN 0xbdf0bdf0
+#define WIL_BRD_NUM_CHANNELS 9
+#define WIL_BRD_BYTES_PER_LINE 8
+
+struct wil_brd_ch_data {
+	/* Pointer to channel tssi sectors data */
+	void *tssi_data;
+	/* Length of channel tssi sectors data */
+	unsigned int tssi_data_len;
+
+	/* Pointer to channel rx sectors data*/
+	void *rx_data;
+	/* Length of channel rx sectors data */
+	unsigned int rx_data_len;
+
+	/* Pointer to channel tx sectors data*/
+	void *tx_data;
+	/* Length of channel tx sectors data */
+	unsigned int tx_data_len;
+
+	/* Pointer to channel rf config data*/
+	void *rf_data;
+	/* Length of channel rf config data */
+	unsigned int rf_data_len;
+};
+
+struct wil_brd_ch_sections {
+	/* TSSI section of channel */
+	unsigned int tssi_ptr;
+	unsigned int tssi_lines;
+
+	/* RX section of channel*/
+	unsigned int rx_ptr;
+	unsigned int rx_lines;
+
+	/* TX section of channel*/
+	unsigned int tx_ptr;
+	unsigned int tx_lines;
+
+	/* RF section of channel*/
+	unsigned int rf_ptr;
+	unsigned int rf_lines;
+};
+
+struct wil_brd_hdr_data {
+	/* Pointer to common rf secion data */
+	void *crf_data;
+	/* Length of common rf section data */
+	unsigned int crf_data_len;
+
+	/* Pointer to parameters data section */
+	void *params_data;
+	/* Length of parameters data section */
+	unsigned int params_data_len;
+};
+
+struct wil_brd_hdr_sections {
+	/* BRD file legacy fw base addr */
+	unsigned int legacy_fw_base_addr;
+
+	/* BRD file format type */
+	unsigned int file_format_pattern;
+	/* BRD file format version */
+	unsigned int file_format_version;
+
+	/* Common RF section pointer */
+	unsigned int crf_ptr;
+	/* Common RF section lines */
+	unsigned int crf_lines;
+
+	/* Parameters section pointer */
+	unsigned int params_ptr;
+	/* Parameters section lines */
+	unsigned int params_lines;
+};
+
+struct wil_brd_sections {
+	/* BRD Header Sections*/
+	struct wil_brd_hdr_sections hdr_section;
+
+	/* BRD Channel sections */
+	struct wil_brd_ch_sections ch_sections[WIL_BRD_NUM_CHANNELS];
+
+	/* Pointer to BRD header sections data */
+	struct wil_brd_hdr_data hdr_data;
+
+	/* Pointer to brd channel sections data */
+	struct wil_brd_ch_data ch_data[WIL_BRD_NUM_CHANNELS];
+
+	/* Place holder for header and channel sections brd data for channels */
+	void *ch_buf[WIL_BRD_NUM_CHANNELS];
+	/* Size of header and channel section data of a channel */
+	unsigned int ch_buf_size[WIL_BRD_NUM_CHANNELS];
+	/* Total size of buffer allocated for channel data */
+	unsigned int ch_buf_alloc_size[WIL_BRD_NUM_CHANNELS];
+};
+
 struct wil_ftm_offsets {
 	u8 enabled;
 	unsigned int tx_offset;
@@ -1005,6 +1103,7 @@ struct wil6210_priv {
 	char board_file_reg_suffix[WIL_BRD_SUFFIX_LEN]; /* empty or CN or FCC */
 	u32 num_of_brd_entries;
 	struct wil_brd_info *brd_info;
+	struct wil_brd_sections brd_sections;
 	DECLARE_BITMAP(hw_capa, hw_capa_last);
 	DECLARE_BITMAP(fw_capabilities, WMI_FW_CAPABILITY_MAX);
 	DECLARE_BITMAP(platform_capa, WIL_PLATFORM_CAPA_MAX);
@@ -1094,6 +1193,9 @@ struct wil6210_priv {
 	struct pmc_ctx pmc;
 	bool pmc_ext_host;
 	u16 pmc_ext_ring_order;
+
+	/* Dynamic BRD loading support capability flag */
+	bool dynamic_brd_loading;
 
 	u8 p2p_dev_started;
 

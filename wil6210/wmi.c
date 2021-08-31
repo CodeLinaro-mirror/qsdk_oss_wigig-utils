@@ -496,6 +496,8 @@ static const char *cmdid2name(u16 cmdid)
 		return "WMI_PMC_EXT_CMD";
 	case WMI_PMC_EXT_GET_STATUS_CMDID:
 		return "WMI_PMC_EXT_GET_STATUS_CMD";
+	case WMI_TDM_CHANNEL_CONFIG_CMDID:
+		return "WMI_TDM_CHANNEL_CONFIG_CMDID";
 	default:
 		return "Untracked CMD";
 	}
@@ -664,6 +666,8 @@ static const char *eventid2name(u16 eventid)
 		return "WMI_TDM_DISCONNECT_EVENT";
 	case WMI_PMC_EXT_GET_STATUS_EVENTID:
 		return "WMI_PMC_EXT_GET_STATUS_EVENT";
+	case WMI_TDM_CHANNEL_CONFIG_EVENTID:
+		return "WMI_TDM_CHANNEL_CONFIG_EVENTID";
 	default:
 		return "Untracked EVENT";
 	}
@@ -1507,12 +1511,177 @@ static void wmi_evt_internal_fw_event(struct wil6210_vif *vif, int id,
 	wil_slave_evt_internal_fw_event(vif, evt, len);
 }
 
-static void wmi_evt_internal_set_channel(struct wil6210_vif *vif, int id,
-					 void *d, int len)
+/*
+ * __wmi_evt_internal_set_channel() - Sends wmi internal_set_channel
+ * event to upper layers
+ *
+ * @vif: pointer to vif on which wmi event is received
+ * @id: id of event
+ * @d: pointer to event
+ * @len: length of event
+ *
+ * Return: None
+ */
+static void __wmi_evt_internal_set_channel(struct wil6210_vif *vif, int id,
+					   void *d, int len)
 {
 	struct wmi_internal_fw_set_channel_event *evt = d;
 
 	wil_slave_evt_internal_set_channel(vif, evt, len);
+}
+
+/*
+ * __wmi_copy_data_to_fw() - Copies data from given address to fw memory
+ *
+ * @wil: pointer to wil private data
+ * @data: pointer to source buffer
+ * @size: size of data to be copied
+ * @addr: address where data to be copied
+ *
+ * Return: 0 if data is copied successfully, else erro value
+ */
+static int __wmi_copy_data_to_fw(struct wil6210_priv *wil, const void *data,
+				 unsigned int size, __le32 addr)
+{
+	void __iomem *dst = wmi_buffer_block(wil, addr, size);
+
+	if (!dst) {
+		wil_err(wil, "bad %s: 0x%08x\n", "address", le32_to_cpu(addr));
+		return -ENOMEM;
+	}
+
+	wil_dbg_wmi(wil, "write [0x%08x] <== %u bytes\n",
+		    le32_to_cpu(addr), size);
+	wil_memcpy_toio_32(dst, data, size);
+
+	/* ensure data is written to fw memory */
+	wmb();
+
+	return 0;
+}
+
+/*
+ * wmi_brd_ch_num_to_idx() - Converts wigig channel to number
+ * to channel idx to access channel buffer array
+ *
+ * @ch_num: channel number
+ *
+ * Return: channel index if given channel number is valid, else error value
+ */
+static int wmi_brd_ch_num_to_idx(u8 ch_num)
+{
+	if (!ch_num)
+		return -EINVAL;
+
+	if (ch_num < 7)
+		return (ch_num - 1);
+	else if (ch_num > 8 || ch_num < 12)
+		return (ch_num - 3);
+
+	return -EINVAL;
+}
+
+/*
+ * wmi_tdm_channel_config() - Copies channel brd to firmware
+ * memory and sends wmi command wmi_tdm_channel_config_cmd to fw
+ *
+ * @vif: pointer to vif on which wmi cmd is being sent
+ * @ch_num: channel number of brd data to be copied, also sent
+ * as sent as part of wmi command wmi_tdm_channel_config_cmd
+ *
+ * Return: 0 on success or error value on failure
+ */
+int wmi_tdm_channel_config(struct wil6210_vif *vif, u8 ch_num)
+{
+	struct wil6210_priv *wil = vif_to_wil(vif);
+	int rc, ch_idx;
+	struct wmi_tdm_channel_config_cmd cmd = {
+		.chan_num = ch_num,
+	};
+
+	ch_idx = wmi_brd_ch_num_to_idx(ch_num);
+
+	if (ch_idx < 0)
+		return ch_idx;
+
+	rc = __wmi_copy_data_to_fw(wil, wil->brd_sections.ch_buf[ch_idx],
+				   wil->brd_sections.ch_buf_size[ch_idx],
+				   cpu_to_le32(wil->brd_info[0].file_addr));
+	if (rc)
+		return rc;
+
+	wil_info(wil, "%s: copied ch%d brd_data %d bytes to fw\n", __func__,
+		 ch_num, wil->brd_sections.ch_buf_size[ch_idx]);
+
+	rc = wmi_send(wil, WMI_TDM_CHANNEL_CONFIG_CMDID,
+		      vif->mid, &cmd, sizeof(cmd));
+	if (rc)
+		wil_err(wil, "send wmi cmd tdm_channel_config failed (%d) for ch%d\n",
+			rc, ch_num);
+
+	return rc;
+}
+
+/*
+ * wmi_evt_tdm_channel_config() - Event handler of wmi tdm_channel_config event,
+ * sends channel number to upper layer as part of wmi_evt_internal_set_channel
+ *
+ * @vif: pointer to vif on which wmi cmd is being sent
+ * @id: id of event
+ * @d: pointer to event
+ * @len: length of event
+ *
+ * Return: None
+ */
+static void wmi_evt_tdm_channel_config(struct wil6210_vif *vif, int id,
+				       void *d, int len)
+{
+	struct wil6210_priv *wil = vif_to_wil(vif);
+	struct wmi_tdm_channel_config_event *evt = d;
+	struct wmi_internal_fw_set_channel_event *set_chan_event;
+	u8 chan_num;
+
+	/* TDM channel config event always returns with success status
+	 * FW will assert if the cmd fails, and failure status dont
+	 * reach host.
+	 */
+	wil_dbg_wmi(wil,
+		    "Received wmi evt tdm_channel_config for ch%d status=%d\n",
+		    evt->chan_num, evt->status);
+
+	chan_num = evt->chan_num;
+	/* wil_slave_evt_internal_set_channel only needs the channel number
+	 * and not the whole event, hence passing the channel information only
+	 */
+	set_chan_event = (struct wmi_internal_fw_set_channel_event *)d;
+	set_chan_event->channel_num = chan_num;
+	__wmi_evt_internal_set_channel(vif, id, set_chan_event, len);
+}
+
+/*
+ * wmi_evt_internal_set_channel() - Event handler for wmi internal_set_channel
+ * event. Invokes wmi_tdm_channel_config if dynamic brd loading is enabled,_
+ * else invokes __wmi_evt_internal_set_channel to send the event to upper layers
+ *
+ * @vif: pointer to vif on which wmi cmd is being sent
+ * @id: id of event
+ * @d: pointer to event
+ * @len: length of event
+ *
+ * Return: None
+ */
+static void wmi_evt_internal_set_channel(struct wil6210_vif *vif, int id,
+					 void *d, int len)
+{
+	struct wmi_internal_fw_set_channel_event *evt = d;
+	struct wil6210_priv *wil = vif_to_wil(vif);
+
+	wil_dbg_wmi(wil, "Received %s ch%d\n", __func__, evt->channel_num);
+	if (wil->dynamic_brd_loading) {
+		wmi_tdm_channel_config(vif, evt->channel_num);
+	} else {
+		__wmi_evt_internal_set_channel(vif, id, d, len);
+	}
 }
 
 static void wmi_evt_tdm_connect(struct wil6210_vif *vif, int id,
@@ -2047,6 +2216,7 @@ static const struct {
 	{WMI_INTERNAL_FW_SET_CHANNEL,		wmi_evt_internal_set_channel},
 	{WMI_TDM_CONNECT_EVENTID,		wmi_evt_tdm_connect},
 	{WMI_TDM_DISCONNECT_EVENTID,		wmi_evt_tdm_disconnect},
+	{WMI_TDM_CHANNEL_CONFIG_EVENTID,	wmi_evt_tdm_channel_config},
 };
 
 /*
