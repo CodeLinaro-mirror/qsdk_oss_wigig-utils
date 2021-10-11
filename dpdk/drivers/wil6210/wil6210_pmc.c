@@ -475,7 +475,8 @@ int wil_pmc_ext_get_data_manual(struct wil6210_priv *wil, char *buffer,
 	}
 
 	if (!buffer_size || !buffer || !last_desc) {
-		wil_err(wil, "last desc or buffer should not be null, buffer_size=%d\n",
+		wil_err(wil,
+			"last desc or buf should not be null, buf size=%zu\n",
 			buffer_size);
 		rc = -EINVAL;
 		goto out;
