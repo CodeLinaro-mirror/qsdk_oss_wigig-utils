@@ -842,7 +842,6 @@ int wil_priv_init(struct wil6210_priv *wil)
 	mutex_init(&wil->mutex);
 	mutex_init(&wil->vif_mutex);
 	mutex_init(&wil->wmi_mutex);
-	mutex_init(&wil->wmi_async_mutex);
 	mutex_init(&wil->halp.lock);
 
 	init_completion(&wil->wmi_ready);
@@ -1865,7 +1864,7 @@ int wil_reset(struct wil6210_priv *wil, bool load_fw)
 	down_write(&wil->mem_lock);
 
 	/* prevent NAPI from being scheduled and prevent wmi commands */
-	wmi_mutex_lock_with_async_check(wil);
+	mutex_lock(&wil->wmi_mutex);
 	if (test_bit(wil_status_suspending, wil->status))
 		status_flags |= BIT(wil_status_suspending);
 	bitmap_and(wil->status, wil->status, &status_flags,

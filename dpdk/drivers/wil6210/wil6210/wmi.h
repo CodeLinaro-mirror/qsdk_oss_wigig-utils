@@ -117,6 +117,7 @@ enum wmi_fw_capability {
 	WMI_FW_CAPABILITY_PCIE_CONFIG			= 34,
 	WMI_FW_CAPABILITY_PMC_LOG			= 35,
 	WMI_FW_CAPABILITY_DYNAMIC_BRD_LOADING		= 36,
+	WMI_FW_CAPABILITY_INTERNAL_FW_QUEUE_STATS	= 37,
 	WMI_FW_CAPABILITY_MAX,
 };
 
@@ -312,6 +313,7 @@ enum wmi_command_id {
 	WMI_PMC_EXT_CMDID				= 0xA23,
 	WMI_PMC_EXT_GET_STATUS_CMDID			= 0xA24,
 	WMI_TDM_CHANNEL_CONFIG_CMDID			= 0xA26,
+	WMI_INTERNAL_FW_QUEUE_STATS_CMDID		= 0xA27,
 	WMI_SET_MAC_ADDRESS_CMDID			= 0xF003,
 	WMI_ABORT_SCAN_CMDID				= 0xF007,
 	WMI_SET_PROMISCUOUS_MODE_CMDID			= 0xF041,
@@ -1878,6 +1880,28 @@ struct wmi_internal_fw_ioctl_event {
 	__le32 payload[0];
 } __packed;
 
+/* WMI_INTERNAL_FW_QUEUE_STATS_CMDID */
+struct wmi_internal_fw_queue_stats_cmd {
+	u16 reserved;
+	__le16 length;
+	/* payload max size is WMI_MAX_IOCTL_PAYLOAD_SIZE
+	 * Must be the last member of the struct
+	 */
+	__le32 payload[0];
+};
+
+/* WMI_INTERNAL_FW_QUEUE_STATS_EVENTID */
+struct wmi_internal_fw_queue_stats_event {
+	/* wmi_fw_status */
+	u8 status;
+	u8 reserved;
+	__le16 length;
+	/* payload max size is WMI_MAX_IOCTL_REPLY_PAYLOAD_SIZE
+	 * Must be the last member of the struct
+	 */
+	__le32 payload[0];
+};
+
 /* WMI_INTERNAL_FW_EVENT_EVENTID */
 struct wmi_internal_fw_event_event {
 	__le16 id;
@@ -2223,6 +2247,7 @@ enum wmi_event_id {
 	WMI_PMC_EXT_EVENTID				= 0x1A23,
 	WMI_PMC_EXT_GET_STATUS_EVENTID			= 0x1A24,
 	WMI_TDM_CHANNEL_CONFIG_EVENTID			= 0x1A26,
+	WMI_INTERNAL_FW_QUEUE_STATS_EVENTID		= 0x1A27,
 	WMI_SET_CHANNEL_EVENTID				= 0x9000,
 	WMI_ASSOC_REQ_EVENTID				= 0x9001,
 	WMI_EAPOL_RX_EVENTID				= 0x9002,

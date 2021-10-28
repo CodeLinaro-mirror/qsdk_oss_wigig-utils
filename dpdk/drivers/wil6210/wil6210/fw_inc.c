@@ -757,6 +757,13 @@ int wil_request_firmware(struct wil6210_priv *wil, const char *name,
 		     wil->fw_capabilities))
 		wil->dynamic_brd_loading = true;
 
+	if (!test_bit(WMI_FW_CAPABILITY_INTERNAL_FW_QUEUE_STATS,
+		      wil->fw_capabilities)) {
+		wil_err_fw(wil, "FW support for Queue Stats WMI CMD is needed\n");
+		rc = -ENOTSUP;
+		goto out;
+	}
+
 out:
 	release_firmware(fw);
 	if (rc)

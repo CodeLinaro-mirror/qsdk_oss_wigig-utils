@@ -40,19 +40,13 @@ struct fb_tg_if_event {
 } __attribute__((__packed__));
 
 static int
-wil_try_ioctl_async(struct wil6210_priv *wil, u8 *req_buf, u16 req_len,
-		    u8 *resp_buf, u16 *resp_len)
+wil_send_queue_stats(struct wil6210_priv *wil, u8 *req_buf, u16 req_len)
 {
 	struct wil6210_vif *vif;
-	struct wmi_internal_fw_ioctl_cmd *cmd;
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_internal_fw_ioctl_event evt;
-	} __packed *reply;
-	u16 cmd_len, reply_len;
+	struct wmi_internal_fw_queue_stats_cmd *cmd;
+	u64 curr_time_ms;
+	u16 cmd_id, cmd_len, reply_id;
 	int rc;
-
-	vif = ndev_to_vif(wil->main_ndev);
 
 	if (req_len > WMI_MAX_IOCTL_PAYLOAD_SIZE) {
 		wil_err(wil, "request too large (%d, max %d)\n", req_len,
@@ -60,38 +54,50 @@ wil_try_ioctl_async(struct wil6210_priv *wil, u8 *req_buf, u16 req_len,
 		return -EINVAL;
 	}
 
+	cmd_id = WMI_INTERNAL_FW_QUEUE_STATS_CMDID;
+	reply_id = WMI_INTERNAL_FW_QUEUE_STATS_EVENTID;
+
+	curr_time_ms = rte_get_timer_cycles() * wil->nano_per_cycle / 1000000;
+
+	if (wil->wmi_queue_stats_pending) {
+		wil_err(wil, "wmi cmd 0x%04x is still in progress!\n", cmd_id);
+		/* check for timeout of previous wmi call */
+		if (curr_time_ms - wil->wmi_queue_stats_sent_time_ms >
+		    WIL6210_FW_RECOVERY_TO) {
+			wil->wmi_queue_stats_pending = false;
+			wil_err(wil, "%s (0x%04x->0x%04x) timeout after %ld msec\n",
+				__func__, cmd_id, reply_id,
+				curr_time_ms - wil->wmi_queue_stats_sent_time_ms);
+		}
+		return -EAGAIN;
+	}
+
 	cmd_len = sizeof(*cmd) + req_len;
-	cmd = rte_malloc("wil6210", cmd_len, 0);
+	cmd = kmalloc(cmd_len, GFP_KERNEL);
 	if (!cmd)
 		return -ENOMEM;
-	reply_len = sizeof(*reply) + WMI_MAX_IOCTL_PAYLOAD_SIZE;
-	reply = rte_malloc("wil6210", reply_len, 0);
-	if (!reply) {
-		rc = -ENOMEM;
-		goto out_cmd;
-	}
-	cmd->code = 0;
 	cmd->length = cpu_to_le16(req_len);
 	memcpy(cmd->payload, req_buf, req_len);
-	memset(reply, 0, sizeof(*reply));
-	/* make default reply failure; will be overwritten if wmi call succeeds */
-	reply->evt.status = WMI_FW_STATUS_FAILURE;
 
-	wil->ioctl_resp_buf = resp_buf;
-	wil->ioctl_resp_len = resp_len;
+	vif = ndev_to_vif(wil->main_ndev);
 
-	rc = wmi_call_async(wil, WMI_INTERNAL_FW_IOCTL_CMDID, vif->mid, cmd,
-			    cmd_len, WMI_INTERNAL_FW_IOCTL_EVENTID, reply,
-			    reply_len, WIL6210_FW_RECOVERY_TO);
+	/* Try to send wmi cmd */
+	rc = wmi_try_send(wil, cmd_id, vif->mid, cmd, cmd_len);
+	if (rc) {
+		wil_err(wil, "%s wmi_try_send fail\n", __func__);
+		goto out;
+	}
 
-out_cmd:
-	rte_free(cmd);
+	wil->wmi_queue_stats_pending = true;
+	wil->wmi_queue_stats_sent_time_ms = curr_time_ms;
+out:
+	kfree(cmd);
 	return rc;
 }
 
 int
-wil_send_queue_stats_ioctl_async(struct wil6210_priv *wil, u32 *bytes_pending,
-				 u32 *arrival_rate, struct wil_sta_info **stas)
+wil_send_queue_stats_ioctl(struct wil6210_priv *wil, u32 *bytes_pending,
+			   u32 *arrival_rate, struct wil_sta_info **stas)
 {
 	u8 ioctl_req_buff[sizeof(struct fb_tg_if_event)];
 	struct tg_sb_queue_stats queue_stats[WIL6210_MAX_TX_RINGS] = { { 0 } };
@@ -114,15 +120,15 @@ wil_send_queue_stats_ioctl_async(struct wil6210_priv *wil, u32 *bytes_pending,
 		queue_stats[num_links].bytes_pending = tot_bytes_pending;
 		queue_stats[num_links].arrival_rate = arrival_rate[i];
 		memcpy(queue_stats[num_links].dst_mac_addr, sta->addr,
-			sizeof(queue_stats[num_links].dst_mac_addr));
+		       sizeof(queue_stats[num_links].dst_mac_addr));
 
 		wil_dbg_qstats(wil,
-			"Queue stats message index %u, bytes_pending: %u, "
-			"arrival_rate: %u, dst_mac_addr: %s\n",
-			num_links,
-			queue_stats[num_links].bytes_pending,
-			queue_stats[num_links].arrival_rate,
-			mac_to_str(queue_stats[num_links].dst_mac_addr, macstr));
+			       "Queue stats message index %u, bytes_pending: %u, "
+			       "arrival_rate: %u, dst_mac_addr: %s\n",
+			       num_links, queue_stats[num_links].bytes_pending,
+			       queue_stats[num_links].arrival_rate,
+			       mac_to_str(queue_stats[num_links].dst_mac_addr,
+			       macstr));
 
 		num_links++;
 	}
@@ -138,8 +144,8 @@ wil_send_queue_stats_ioctl_async(struct wil6210_priv *wil, u32 *bytes_pending,
 
 	ioctl_len = offsetof(struct fb_tg_if_event, data) + stats_len;
 
-	rc = wil_try_ioctl_async(wil, ioctl_req_buff, ioctl_len, NULL, NULL);
+	rc = wil_send_queue_stats(wil, ioctl_req_buff, ioctl_len);
 	if (rc)
-		wil_dbg_qstats(wil, "async ioctl send failure rc=%u\n", rc);
+		wil_dbg_qstats(wil, "%s failure rc=%u\n", __func__, rc);
 	return rc;
 }

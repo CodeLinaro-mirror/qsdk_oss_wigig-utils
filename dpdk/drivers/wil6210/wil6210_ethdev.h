@@ -1145,11 +1145,8 @@ struct wil6210_priv {
 	 * - consumed in thread by wmi_event_worker
 	 */
 	spinlock_t wmi_ev_lock;
-	/* for async wmi calls */
-	struct mutex wmi_async_mutex;
-	bool wmi_async_pending;
-	u64 wmi_async_sent_time_ms;
-	u64 wmi_to_msec;
+	bool wmi_queue_stats_pending;
+	u64 wmi_queue_stats_sent_time_ms;
 	u16 cmdid;
 	u8 *ioctl_resp_buf;
 	u16 *ioctl_resp_len;
@@ -1550,15 +1547,13 @@ void __iomem *wmi_addr(struct wil6210_priv *wil, u32 ptr);
 int wmi_read_hdr(struct wil6210_priv *wil, __le32 ptr,
 		 struct wil6210_mbox_hdr *hdr);
 int wmi_send(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf, u16 len);
+int wmi_try_send(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf,
+		 u16 len);
 int wmi_force_send(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf,
 		   u16 len);
 void wmi_recv_cmd(struct wil6210_priv *wil);
 int wmi_call(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf, u16 len,
 	     u16 reply_id, void *reply, u16 reply_size, int to_msec);
-int wmi_call_async(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf,
-		   u16 len, u16 reply_id, void *reply, u16 reply_size, u64 to_msec);
-void wmi_call_async_timeout(struct wil6210_priv *wil);
-void wmi_mutex_lock_with_async_check(struct wil6210_priv *wil);
 void wmi_event_worker(struct work_struct *work);
 void wmi_event_flush(struct wil6210_priv *wil);
 int wmi_set_ssid(struct wil6210_vif *vif, u8 ssid_len, const void *ssid);
@@ -1852,9 +1847,8 @@ void wil_api_fw_recovery(struct wil6210_priv *wil);
 void wil_api_wigig_down(struct wil6210_priv *wil);
 void wil_api_link_key_set(struct wil6210_priv *wil, unsigned int peer_id);
 
-int wil_send_queue_stats_ioctl_async(struct wil6210_priv *wil,
-				     u32 *bytes_pending, u32 *arrival_rate,
-				     struct wil_sta_info **stas);
+int wil_send_queue_stats_ioctl(struct wil6210_priv *wil, u32 *bytes_pending,
+			       u32 *arrival_rate, struct wil_sta_info **stas);
 uint16_t wil_tx_ring_config_size(void);
 /*
  * Global map of all TG links. Should remain constant once PMD driver

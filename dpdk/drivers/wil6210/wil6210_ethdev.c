@@ -426,8 +426,8 @@ wil6210_send_queue_stats(void *q, struct rte_eth_tx_pending_stats *pending,
 		arrival_rate[peer] = pending[peer].arrival_rate;
 	}
 
-	return wil_send_queue_stats_ioctl_async(wil, bytes_pending,
-						arrival_rate, stas);
+	return wil_send_queue_stats_ioctl(wil, bytes_pending, arrival_rate,
+					  stas);
 }
 
 static int

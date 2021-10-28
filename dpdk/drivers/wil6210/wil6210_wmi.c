@@ -481,6 +481,8 @@ static const char *cmdid2name(u16 cmdid)
 		return "WMI_PMC_EXT_GET_STATUS_CMD";
 	case WMI_TDM_CHANNEL_CONFIG_CMDID:
 		return "WMI_TDM_CHANNEL_CONFIG_CMDID";
+	case WMI_INTERNAL_FW_QUEUE_STATS_CMDID:
+		return "WMI_INTERNAL_FW_QUEUE_STATS_CMDID";
 	default:
 		return "Untracked CMD";
 	}
@@ -647,6 +649,8 @@ static const char *eventid2name(u16 eventid)
 		return "WMI_PMC_EXT_GET_STATUS_EVENT";
 	case WMI_TDM_CHANNEL_CONFIG_EVENTID:
 		return "WMI_TDM_CHANNEL_CONFIG_EVENTID";
+	case WMI_INTERNAL_FW_QUEUE_STATS_EVENTID:
+		return "WMI_INTERNAL_FW_QUEUE_STATS_EVENTID";
 	default:
 		return "Untracked EVENT";
 	}
@@ -772,11 +776,25 @@ out:
 	return rc;
 }
 
+int
+wmi_try_send(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf, u16 len)
+{
+	int rc;
+
+	rc = mutex_trylock(&wil->wmi_mutex);
+	if (rc)
+		return rc;
+	rc = __wmi_send(wil, cmdid, mid, buf, len, false, true);
+	mutex_unlock(&wil->wmi_mutex);
+
+	return rc;
+}
+
 int wmi_send(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf, u16 len)
 {
 	int rc;
 
-	wmi_mutex_lock_with_async_check(wil);
+	mutex_lock(&wil->wmi_mutex);
 	rc = __wmi_send(wil, cmdid, mid, buf, len, false, true);
 	mutex_unlock(&wil->wmi_mutex);
 
@@ -788,7 +806,7 @@ int wmi_force_send(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf,
 {
 	int rc;
 
-	wmi_mutex_lock_with_async_check(wil);
+	mutex_lock(&wil->wmi_mutex);
 	rc = __wmi_send(wil, cmdid, mid, buf, len, true, true);
 	mutex_unlock(&wil->wmi_mutex);
 
@@ -2197,6 +2215,19 @@ fail:
 #endif
 }
 
+static void wmi_evt_internal_fw_queue_stats(struct wil6210_vif *vif, int id,
+					    void *d, int len)
+{
+	struct wil6210_priv *wil = vif_to_wil(vif);
+	struct wmi_internal_fw_queue_stats_event *evt = d;
+
+	if (evt->status) {
+		wil_err(wil, "%s failed, status %d\n", __func__, evt->status);
+	}
+
+	wil->wmi_queue_stats_pending = false;
+}
+
 /**
  * Some events are ignored for purpose; and need not be interpreted as
  * "unhandled events"
@@ -2243,17 +2274,12 @@ static const struct {
 	{WMI_TDM_CONNECT_EVENTID,		wmi_evt_tdm_connect},
 	{WMI_TDM_DISCONNECT_EVENTID,		wmi_evt_tdm_disconnect},
 	{WMI_TDM_CHANNEL_CONFIG_EVENTID,	wmi_evt_tdm_channel_config},
+	{WMI_INTERNAL_FW_QUEUE_STATS_EVENTID, 	wmi_evt_internal_fw_queue_stats},
 };
-
-static void wmi_call_async_completion(struct wil6210_priv *wil);
 
 static void wmi_complete(struct wil6210_priv *wil)
 {
-	if (wil->wmi_async_pending) {
-		wmi_call_async_completion(wil);
-	} else {
-		complete(&wil->wmi_call);
-	}
+	complete(&wil->wmi_call);
 }
 
 /*
@@ -2378,7 +2404,7 @@ void wmi_recv_cmd(struct wil6210_priv *wil)
 		      offsetof(struct wil6210_mbox_ctl, rx.tail), r->tail);
 
 		if (immed_reply) {
-			wil_dbg_wmi(wil, "recv_cmd: Complete WMI 0x%04x\n",
+			wil_dbg_wmi(wil, "reply recv_cmd: Complete WMI 0x%04x\n",
 				    wil->reply_id);
 			kfree(evt);
 			num_immed_reply++;
@@ -2404,7 +2430,7 @@ int wmi_call(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf, u16 len,
 	unsigned long remain;
 	ulong flags;
 
-	wmi_mutex_lock_with_async_check(wil);
+	mutex_lock(&wil->wmi_mutex);
 
 	spin_lock_irqsave(&wil->wmi_ev_lock, flags);
 	wil->reply_id = reply_id;
@@ -2442,241 +2468,6 @@ out:
 	mutex_unlock(&wil->wmi_mutex);
 
 	return rc;
-}
-
-static int
-wmi_handle_async_event(struct wil6210_priv *wil, u16 reply_id, void *reply_buf)
-{
-	struct {
-		struct wmi_cmd_hdr wmi;
-		struct wmi_internal_fw_ioctl_event evt;
-	} __packed *reply = reply_buf;
-
-	int rc = 0;
-	u16 evt_len;
-
-	switch (reply_id) {
-	case WMI_INTERNAL_FW_IOCTL_EVENTID:
-		if (!reply) {
-			rc = -EINVAL;
-			break;
-		}
-		if (reply->evt.status) {
-			wil_err(wil, "ioctl failed with status %d\n",
-				reply->evt.status);
-			rc = -EINVAL;
-			break;
-		}
-		evt_len = le16_to_cpu(reply->evt.length);
-		/* response may be ignored, so use debug level for these errors */
-		if (wil->ioctl_resp_buf == NULL || wil->ioctl_resp_len == NULL) {
-			wil_dbg_wmi(
-				wil,
-				"ioctl response buffer pointer or response length pointer is null\n");
-			rc = -EINVAL;
-			break;
-		}
-		if (evt_len > *wil->ioctl_resp_len) {
-			wil_dbg_wmi(
-				wil,
-				"ioctl response buffer too short (have %d need %d)\n",
-				*wil->ioctl_resp_len, evt_len);
-			rc = -EINVAL;
-			break;
-		}
-		memcpy(wil->ioctl_resp_buf, &reply->evt.payload, evt_len);
-		*wil->ioctl_resp_len = evt_len;
-		break;
-	default:
-		break;
-	}
-
-	return rc;
-}
-
-int
-wmi_call_async(struct wil6210_priv *wil, u16 cmdid, u8 mid, void *buf, u16 len,
-	       u16 reply_id, void *reply, u16 reply_size, u64 to_msec)
-{
-	int rc;
-	ulong flags;
-	u64 curr_time_ms;
-
-	curr_time_ms = rte_get_timer_cycles() * wil->nano_per_cycle / 1000000;
-
-	rc = mutex_trylock(&wil->wmi_mutex);
-	if (rc) {
-		wil_dbg_wmi(wil, "wmi mutex locked while attempting async wmi call\n");
-		/* check for timeout of previous async wmi call */
-		if (wil->wmi_async_pending &&
-		    curr_time_ms - wil->wmi_async_sent_time_ms > wil->wmi_to_msec) {
-			wmi_call_async_timeout(wil);
-		}
-		return rc;
-	}
-
-	spin_lock_irqsave(&wil->wmi_ev_lock, flags);
-	wil->reply_id = reply_id;
-	wil->reply_mid = mid;
-	wil->reply_buf = reply;
-	wil->reply_size = reply_size;
-	spin_unlock_irqrestore(&wil->wmi_ev_lock, flags);
-
-	wil->cmdid = cmdid;
-	wil->wmi_async_pending = true;
-
-	rc = __wmi_send(wil, cmdid, mid, buf, len, false, false);
-	if (rc)
-		goto out;
-
-	wil->wmi_async_sent_time_ms = curr_time_ms;
-	wil->wmi_to_msec = to_msec;
-
-	return rc;
-out:
-	wil->wmi_async_pending = false;
-	wil->cmdid = 0;
-
-	spin_lock_irqsave(&wil->wmi_ev_lock, flags);
-	wil->reply_id = 0;
-	wil->reply_mid = U8_MAX;
-	wil->reply_buf = NULL;
-	wil->reply_size = 0;
-	spin_unlock_irqrestore(&wil->wmi_ev_lock, flags);
-
-	mutex_unlock(&wil->wmi_mutex);
-
-	return rc;
-}
-
-/*
- * This will be called in either the eal-intr-thread or the wmi_event worker
- * thread, depending on the type of wmi call and whether not a reply buffer is
- * allocated for it (immed_reply in wmi_recv_cmd).
- * Do not call this from a data path thread.
- */
-static void wmi_call_async_completion(struct wil6210_priv *wil)
-{
-	ulong flags;
-	void *reply;
-	u16 reply_id;
-	u64 curr_time_ms;
-
-	mutex_lock(&wil->wmi_async_mutex);
-	if (!wil->wmi_async_pending) {
-		wil_err(wil,
-			"wmi_call_async_completion called, but there is no currently "
-			"pending async wmi call\n");
-		mutex_unlock(&wil->wmi_async_mutex);
-		return;
-	}
-
-	spin_lock_irqsave(&wil->wmi_ev_lock, flags);
-	reply_id = wil->reply_id;
-	reply = wil->reply_buf;
-	spin_unlock_irqrestore(&wil->wmi_ev_lock, flags);
-
-	curr_time_ms = rte_get_timer_cycles() * wil->nano_per_cycle / 1000000;
-
-	wil_dbg_wmi(wil,
-		    "wmi_call_async(0x%04x->0x%04x) completed in %ld msec\n",
-		    wil->cmdid, reply_id, curr_time_ms - wil->wmi_async_sent_time_ms);
-
-	wmi_handle_async_event(wil, reply_id, reply);
-
-	wil->wmi_async_pending = false;
-	wil->cmdid = 0;
-	wil->wmi_async_sent_time_ms = 0;
-	wil->wmi_to_msec = 0;
-
-	spin_lock_irqsave(&wil->wmi_ev_lock, flags);
-	wil->reply_id = 0;
-	wil->reply_mid = U8_MAX;
-	wil->reply_buf = NULL;
-	wil->reply_size = 0;
-	spin_unlock_irqrestore(&wil->wmi_ev_lock, flags);
-
-	rte_free(reply);
-
-	mutex_unlock(&wil->wmi_mutex);
-	mutex_unlock(&wil->wmi_async_mutex);
-}
-
-/**
- * Handle timeout for an async wmi call by restoring async wmi call state
- * and releasing wmi mutex.
- */
-void wmi_call_async_timeout(struct wil6210_priv *wil)
-{
-	u64 curr_time_ms;
-	void *reply;
-	ulong flags;
-	u16 reply_id;
-	int rc;
-
-	rc = mutex_trylock(&wil->wmi_async_mutex);
-	if (rc) {
-		wil_err(wil,
-			"Attempting to handle timeout for async wmi call, but it is in "
-			"the process of being completed or handling timeout already\n");
-		return;
-	}
-
-	rc = mutex_trylock(&wil->wmi_mutex);
-	if (rc == 0 || !wil->wmi_async_pending) {
-		/* timeout call to restore state and unlock is not necessary */
-		wil_err(wil,
-			"Attempting to handle timeout for async wmi call, but "
-			"there is no currently pending async wmi call\n");
-		goto out;
-	}
-
-	spin_lock_irqsave(&wil->wmi_ev_lock, flags);
-	reply_id = wil->reply_id;
-	reply = wil->reply_buf;
-	spin_unlock_irqrestore(&wil->wmi_ev_lock, flags);
-
-	curr_time_ms = rte_get_timer_cycles() * wil->nano_per_cycle / 1000000;
-
-	wil_err(wil, "wmi_call_async(0x%04x->0x%04x) timeout after %ld msec\n",
-		wil->cmdid, reply_id, curr_time_ms - wil->wmi_async_sent_time_ms);
-
-	wil->wmi_async_pending = false;
-	wil->cmdid = 0;
-	wil->wmi_async_sent_time_ms = 0;
-
-	spin_lock_irqsave(&wil->wmi_ev_lock, flags);
-	wil->reply_id = 0;
-	wil->reply_mid = U8_MAX;
-	wil->reply_buf = NULL;
-	wil->reply_size = 0;
-	spin_unlock_irqrestore(&wil->wmi_ev_lock, flags);
-
-	rte_free(reply);
-out:
-	mutex_unlock(&wil->wmi_mutex);
-	mutex_unlock(&wil->wmi_async_mutex);
-}
-
-/**
- * Lock the wmi mutex, making sure to check for async wmi call timeouts.
- */
-void wmi_mutex_lock_with_async_check(struct wil6210_priv *wil)
-{
-	int rc;
-	u64 curr_time_ms;
-
-	rc = mutex_trylock(&wil->wmi_mutex);
-
-	while (rc != 0) {
-		curr_time_ms = rte_get_timer_cycles() * wil->nano_per_cycle / 1000000;
-		if (wil->wmi_async_pending &&
-		    curr_time_ms - wil->wmi_async_sent_time_ms > wil->wmi_to_msec) {
-			wmi_call_async_timeout(wil);
-		}
-		rc = mutex_trylock(&wil->wmi_mutex);
-		msleep(20);
-	}
 }
 
 int wmi_echo(struct wil6210_priv *wil)
