@@ -742,7 +742,7 @@ static int wil_ring_init_tx_edma(struct wil6210_vif *vif, int ring_id,
 
 	wil->ring2cid_tid[ring_id][0] = cid;
 	wil->ring2cid_tid[ring_id][1] = tid;
-	if (!vif->privacy)
+	if (!vif->privacy[cid])
 		txdata->dot1x_open = true;
 
 	rc = wil_wmi_tx_desc_ring_add(vif, ring_id, cid, tid);
@@ -1247,7 +1247,7 @@ uint16_t wil_rx_burst(struct wil6210_priv *wil, struct rte_mbuf **rx_pkts,
 				stats = &wil->sta[cid].stats;
 
 				/* If connection is secured and link key is not set, drop plaintext  */
-				if (vif->privacy && !vif->link_key_set) {
+				if (vif->privacy[cid] && !vif->link_key_set[cid]) {
 					eth_hdr = rte_pktmbuf_mtod(mbuf, struct ether_hdr *);
 					if (cpu_to_be16(eth_hdr->ether_type) != ETH_P_PAE) {
 						if (stats)
@@ -1803,6 +1803,7 @@ mem_error:
 #endif /* WIL6210_PMD */
 }
 
+#ifndef WIL6210_PMD
 static int wil_ring_init_bcast_edma(struct wil6210_vif *vif, int ring_id,
 				    int size)
 {
@@ -1825,6 +1826,7 @@ static int wil_ring_init_bcast_edma(struct wil6210_vif *vif, int ring_id,
 
 	wil->ring2cid_tid[ring_id][0] = WIL6210_MAX_CID; /* CID */
 	wil->ring2cid_tid[ring_id][1] = 0; /* TID */
+
 	if (!vif->privacy)
 		txdata->dot1x_open = true;
 
@@ -1844,6 +1846,13 @@ static int wil_ring_init_bcast_edma(struct wil6210_vif *vif, int ring_id,
 out:
 	return rc;
 }
+#else
+static int wil_ring_init_bcast_edma(struct wil6210_vif *vif, int ring_id,
+				    int size)
+{
+	return -EINVAL;
+}
+#endif
 
 static void wil_tx_fini_edma(struct wil6210_priv *wil)
 {

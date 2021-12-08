@@ -156,6 +156,7 @@ wil_master_connected(void *ctx, int tx_link_id, int rx_link_id,
 	/* Remember links in sta structure */
 	wil->sta[cid].rx_link = rx_link_id;
 	wil->sta[cid].tx_link = tx_link_id;
+	memcpy(wil->sta[cid].addr, mac, ETH_ALEN);
 
 	wil_info(wil, "Connected link: TX %d RX %d CID %u MAC %s\n",
 	    tx_link_id, rx_link_id, cid, mac_to_str(mac, mac_str));
@@ -361,6 +362,32 @@ done:
 	return 0;
 }
 
+/*
+ * wil_find_cid_using_mac_addr() - finds cid of STA based on mac addr,
+ * searches for station with given mac addr and returns cid of the
+ * corresponding station
+ *
+ * @wil: pointer to wil private data
+ * @mac_addr: mac address of station to be found
+ *
+ * Return: cid of station if found, else error value
+ */
+static int
+wil_find_cid_using_mac_addr(struct wil6210_priv *wil, const uint8_t *mac_addr)
+{
+	int cid;
+	char mac_str[18];
+
+	for (cid = 0; cid < WIL6210_MAX_CID; cid++) {
+		if (memcmp(wil->sta[cid].addr, mac_addr, ETH_ALEN) == 0)
+			return cid;
+	}
+	wil_err(wil, "Unable to find cid for MAC %s\n",
+		mac_to_str(mac_addr, mac_str));
+
+	return -EINVAL;
+}
+
 static int
 wil_set_key(struct wil6210_priv *wil, const void *data, size_t len)
 {
@@ -368,6 +395,7 @@ wil_set_key(struct wil6210_priv *wil, const void *data, size_t len)
 	const struct dhd_cmd_set_key *req = data;
 	int rc, expected_len;
 	char mac_str[18];
+	int cid;
 
 	wil_info(wil, "Set key for peer %d MAC %s\n",
 		req->peer_index, mac_to_str(req->mac_addr, mac_str));
@@ -393,7 +421,11 @@ wil_set_key(struct wil6210_priv *wil, const void *data, size_t len)
 		rc = wmi_add_cipher_key(vif, 0, req->mac_addr, req->key_len,
 					req->key_data,  WMI_KEY_USE_PAIRWISE);
 		if (rc == 0) {
-			vif->link_key_set = 1;
+			cid = wil_find_cid_using_mac_addr(wil, req->mac_addr);
+			if (cid < 0)
+				return -EINVAL;
+
+			vif->link_key_set[cid] = 1;
 			wil_api_link_key_set(wil, req->peer_index);
 		}
 	} else {

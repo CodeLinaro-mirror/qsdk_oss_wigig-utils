@@ -895,8 +895,8 @@ struct wil6210_vif {
 	struct wil6210_priv *wil;
 	u8 mid;
 	DECLARE_BITMAP(status, wil_vif_status_last);
-	u32 privacy; /* secure connection? */
-	bool link_key_set; /* flag indicating key is set for the link */
+	bool privacy[WIL6210_MAX_CID]; /* secure connection? */
+	bool link_key_set[WIL6210_MAX_CID]; /* flag indicating key is set for the link */
 	u16 channel; /* relevant in AP mode */
 	u8 hidden_ssid; /* relevant in AP mode */
 	u32 ap_isolate; /* no intra-BSS communication */

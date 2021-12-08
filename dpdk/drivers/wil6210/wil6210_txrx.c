@@ -284,7 +284,7 @@ static int __wil_tx_ring(struct wil6210_priv *wil, struct wil6210_vif *vif,
 	}
 
 	/* If connection is secured and link key is not set, drop plaintext  */
-	if (vif->privacy && !vif->link_key_set) {
+	if (vif->privacy[cid] && !vif->link_key_set[cid]) {
 		eth_hdr = rte_pktmbuf_mtod(skb, struct ether_hdr *);
 		if (cpu_to_be16(eth_hdr->ether_type) != ETH_P_PAE) {
 			if (stats)

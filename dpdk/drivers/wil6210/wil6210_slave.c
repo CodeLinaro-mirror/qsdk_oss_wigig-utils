@@ -474,8 +474,8 @@ void wil_slave_tdm_connect(struct wil6210_vif *vif,
 		 evt->link_id_tx, evt->flags);
 
 	if (evt->flags & WMI_TDM_CONNECT_FLAG_IS_SECURED) {
-		vif->privacy = 1;
-		vif->link_key_set = false;
+		vif->privacy[evt->cid] = true;
+		vif->link_key_set[evt->cid] = false;
 	}
 
 	if (test_bit(wil_status_resetting, wil->status) ||
@@ -605,8 +605,9 @@ __acquires(&sta->tid_rx_lock) __releases(&sta->tid_rx_lock)
 	/* statistics */
 	memset(&sta->stats, 0, sizeof(sta->stats));
 
-	vif->link_key_set = false;
-	vif->privacy = 0;
+	memset(sta->addr, 0, ETH_ALEN);
+	vif->link_key_set[evt->cid] = false;
+	vif->privacy[evt->cid] = false;
 
 	mutex_unlock(&wil->mutex);
 }
