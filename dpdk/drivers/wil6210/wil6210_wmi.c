@@ -2347,8 +2347,10 @@ void wmi_recv_cmd(struct wil6210_priv *wil)
 		evt = kmalloc(ALIGN(offsetof(struct pending_wmi_event,
 					     event.wmi) + len, 4),
 			      GFP_KERNEL);
-		if (!evt)
+		if (!evt) {
+			wil_err(wil, "Unable to allocate memory for WMI evt\n");
 			break;
+		}
 
 		evt->event.hdr = hdr;
 		cmd = (void *)&evt->event.wmi;
